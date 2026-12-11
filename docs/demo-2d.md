@@ -1,67 +1,111 @@
-# Demo2D — design & verification
+# Demo2D — deterministic cel/anime roguelike (Vampire-Survivors style)
 
 ## Scope
 
 Standalone Git repo (`BlackEngine-Demo2D`). Pure Wang, software raster only.
-The gameplay demo is a small deterministic top-down collectathon: move with four
-digital actions, collide with brick walls, avoid a patrolling enemy, collect
-five coins. Everything is a function of `(state, input, dt)`.
+Render core (`src/anime.wang`) has **no fs import**; PNG file IO lives only in
+the proof runner and tests. No wall clock, no random source, no global mutable
+state, no graphics FFI. Everything is a function of `(state, input, dt)` plus an
+explicit seed carried inside the state.
 
-## Constants
+## Gameplay contract
 
-| item | value |
+| item | value / rule |
 |---|---|
-| viewport | 160 x 90 px |
-| tile | 8 px |
-| map | 30 x 18 (world 240 x 144) |
-| fixed dt | 1/60 s |
-| player half-extent | 3 px |
-| move speed | 40 px/s (diagonal normalized) |
-| enemy speed | 18 px/s, patrol x = 4.5..7.5 tiles at y = 14.5 tiles (off the coin route) |
-| coins | 5, at cells (4,3), (13,2), (14,14), (24,7), (26,15) |
+| arena | 30 x 18 tiles, 8 px tiles, world 240 x 144 |
+| viewport | 160 x 90 px, camera follows player and clamps to world |
+| fixed clock | `dt = 1/60`; `time` is accumulated from `dt` only |
+| movement | digital `InputState { up, down, left, right }`, 46 px/s, diagonal normalized |
+| waves | spawn interval `70 - level*5` ticks (min 22); up to 3 per wave; cap 40 |
+| RNG | explicit LCG seed in `GameState`; no global random, no wall clock |
+| enemies | 3 kinds (normal / brute / bat), Manhattan-normalised chase, contact damage |
+| auto attack | nearest target, 1..5 bullet spread, cooldown `36 - speed_lvl*6` ticks |
+| weapons | orbiting orbs (integer 16-step cos/sin table), bullets, lifesteal, attack speed |
+| drops | gems magnet toward player, grant XP; every 7th kill drops a heal/shield gem |
+| level up | `xp >= xp_next` -> status `upgrade`, three explicit ids (1..6) from seed |
+| upgrade | `ChooseUpgrade(state, id)` — explicit id + `if` chain (orbs / shots / lifesteal / speed / vitality / heal) |
+| death / restart | hp <= 0 -> status `dead`; `Restart(seed)` rebuilds a fresh deterministic run |
+| score | +10 per kill, +2 per gem, +50 per level; also reported: kills, level, survival time |
 
-## Purity rules
+## Anime / cel rendering (`src/anime.wang`)
 
-- No `var` globals; all tunables are `let` constants.
-- No `os.monotonic_ms`, no random, no host keyboard inside `step`.
-- Collected-coin list is copied per step, never shared/mutated across states.
-- Camera is derived from player position (clamped), not smoothed by wall time.
-- XOR/CRC helper tables are built locally per encode and passed down, so the
-  AOT backend never relies on a global mutable list surviving across calls.
+- **Q-chibi sprites**: player = radius-5 head + 6x4 body; enemies = radius-4 head + body.
+  Each Q character gets face pixels (eyes + smile/frown) drawn after shading.
+- **Cel shading**: `LEVELS = 4`; light ramp from a diagonal luminance, plus an
+  upper-left highlight and lower-right shadow terminator. A 4-slot
+  `AnimeToneTracker` records which tone levels were actually used (`levels` field).
+- **Outline**: `AnimeOutline` does 4-neighbour edge detection and outward
+  dilation into `outline` colour, counting `outline_pixels`.
+- **Sky + parallax**: vertical sky gradient plus two camera-derived triangular
+  ridges at different drift rates; far silhouettes are drawn above `HORIZON`.
+- **Particles / speed lines**: positions from `hash_int(seed + frames*k)`, so
+  they move deterministically with the tick counter and explicit seed.
+- **Pixel font HUD**: 3x5 digits + HUD alphabet; HP / shield / XP bars,
+  `LV`, `K`, `T`, `SCORE`, palette tag, and `LEVEL UP` / `GAME OVER` panels.
+- **Two palettes**: `AnimePaletteHot` ("HOT", warm battle) and
+  `AnimePaletteDaily` ("DAY", cool slice-of-life). Switching palette changes
+  `frame_hash`.
+- **API (PascalCase)**: `AnimeRenderScene`, `AnimePaletteHot`,
+  `AnimePaletteDaily`, `AnimeOutline`, `AnimePngEncode`, `PackRgb`.
 
-## Visual proof / reproducibility
+## Determinism / purity rules
 
-`run_demo(verbose)` saves three PNGs under this repo's `build/shots/` and
-returns `Demo2DReport`. Each `FrameProof` carries the frame `hash`, a
-`non_black` pixel count and `png_ok` (PNG 8-byte signature read back from
-disk). `hash_stable` re-runs the whole scripted timeline and compares all three
-hashes. The hash is a deterministic polynomial over the RGB buffer (mod a
-large prime); Wang int64 wrap can make the printed value negative, which is
-still bitwise stable across runs.
+- No top-level `var`; tunables are `let` constants. XOR/CRC tables are rebuilt
+  per encode (AOT-safe, no global mutable List).
+- `Step` deep-copies enemies, bullets, gems, choices and picks. `prev` is never
+  mutated. Camera is derived from player position, not smoothed by wall time.
+- Spawns, gem roll, upgrade options and particles all derive from the seed in
+  state. Replaying the same seed + same bot input + same upgrade policy yields
+  the same `frame_hash`.
+- `frame_hash` is a deterministic polynomial over the RGB buffer mod a large
+  prime; int64 wrap can print a negative value, still bit-stable.
+- Physics here uses float64 positions/time because the task specifies dt
+  accumulation. The BlackEngine main-repo fixed-point physics rule applies to
+  the engine itself; this standalone demo keeps float64 and is validated by
+  interpreter/native frame-hash equality instead.
 
-## Observed result (this machine)
+## Three PNG proofs
+
+`RunDemo(verbose)` writes three frames to `build/shots/` and returns
+`VSReport`. Each `FrameProof` carries `hash`, `non_black`, tone `levels`,
+`outline`, entity counts, status and `png_ok` (PNG signature read back).
+
+- `demo2d-start.png` — initial state, no enemies, score 0.
+- `demo2d-mid.png` — live combat: enemy crowd, bullets, XP gems.
+- `demo2d-end.png` — upgrade (`status = upgrade`) or death settlement.
+
+`hash_stable` replays the whole scripted timeline a second time with no IO and
+compares all three hashes. Tests re-read each PNG and assert signature,
+non-black pixels, 3-4 tone levels, outline pixels and palette name.
+
+## Observed result (this machine, debug compiler)
 
 ```
-demo2d score=5 collisions=35 frames=689 status=win
-start hash=-958538792613861   non_black=43200 png_ok=true
-mid   hash=-488109207185043   non_black=43200 png_ok=true
-end  hash=-8502469007044872 non_black=43200 png_ok=true
+demo2d score=146 kills=9 level=2 time=14.816666666666983 status=upgrade frames=889
+start hash=-7507857253021007 non_black=43200 status=play  enemies=0 bullets=0 gems=0 levels=4 outline=48  palette=hot png_ok=true
+mid   hash=-6963748892294167 non_black=43200 status=play  enemies=4 bullets=1 gems=4 levels=4 outline=137 palette=hot png_ok=true
+end   hash=-1669406351414657 non_black=43200 status=upgrade enemies=5 bullets=0 gems=6 levels=4 outline=148 palette=hot png_ok=true
 hash_stable=true
 ```
 
-PNG files: ~43.4 KB each, 160x90 RGB8, stored DEFLATE. Interpreter proof test
-~50 s on this host (PNG encode dominates); native test ~1 s.
+PNG files: 160x90 RGB8, stored DEFLATE, non-black = 43200/43200 pixels.
 
 ## Verification commands
 
-From this repo root, with absolute compiler path:
+From this repo root, with the absolute compiler path:
 
 ```powershell
 $w = "$env:USERPROFILE\Desktop\Code\neko233-Projects\wang\target\debug\wang.exe"
 & $w check src\main.wang
+& $w run src\main.wang
 & $w test tests\demo_2d.test.wang -j 1
 & $w test tests\demo_2d.test.wang -j 1 --native
 ```
 
-Results are recorded in the final agent report. No Android emulator or adb on
-this host: **未验证** on-device / MuMu run.
+## Boundaries
+
+- APK / wasm: drive `Step` + `AnimeRenderScene` directly; use `AnimePngEncode`
+  only when a byte blob is needed. **Do not call `RunDemo` / `save_png`** —
+  those use `fs` and exist only for offline proof generation.
+- PNG saving happens in `main.wang` proof layer and tests, never in `anime.wang`.
+- No Android emulator / adb on this host: on-device and MuMu runs **未验证**.
