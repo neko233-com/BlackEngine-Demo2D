@@ -89,7 +89,7 @@ pub fn input_none() -> InputState {
 }
 
 pub fn new_state() -> GameState {
-    let picked: List<int64> = list.new();
+    let picked: List<int64> = List.New();
     return new GameState {
         x: 2.0 * (TILE as float64) + (TILE as float64) / 2.0,
         y: 2.0 * (TILE as float64) + (TILE as float64) / 2.0,
@@ -105,10 +105,10 @@ pub fn new_state() -> GameState {
 }
 
 fn copy_state(prev: GameState) -> GameState {
-    var picked: List<int64> = list.new();
+    var picked: List<int64> = List.New();
     var i: int64 = 0;
-    while i < prev.collected.len() {
-        picked.push(prev.collected.get(i as int32));
+    while i < prev.collected.Len() {
+        picked.Push(prev.collected.Get(i as int32));
         i += 1;
     }
     return new GameState {
@@ -190,8 +190,8 @@ fn coin_cy(i: int64) -> int64 {
 
 fn already_collected(s: GameState, i: int64) -> bool {
     var k: int64 = 0;
-    while k < s.collected.len() {
-        if s.collected.get(k as int32) == i {
+    while k < s.collected.Len() {
+        if s.collected.Get(k as int32) == i {
             return true;
         }
         k += 1;
@@ -260,7 +260,7 @@ pub fn step(prev: GameState, inp: InputState, dt: float64) -> GameState {
             let tx = (coin_cx(i) as float64) * (TILE as float64) + (TILE as float64) / 2.0;
             let ty = (coin_cy(i) as float64) * (TILE as float64) + (TILE as float64) / 2.0;
             if absf(next.x - tx) < 5.0 && absf(next.y - ty) < 5.0 {
-                next.collected.push(i);
+                next.collected.Push(i);
                 next.score += 1;
             }
         }
@@ -336,12 +336,12 @@ pub fn camera_of(s: GameState) -> Camera {
 // ---------------------------------------------------------------------------
 
 pub fn image_new(w: int64, h: int64) -> Frame {
-    var rgb: List<int64> = list.new();
+    var rgb: List<int64> = List.New();
     var i: int64 = 0;
     while i < w * h {
-        rgb.push(0);
-        rgb.push(0);
-        rgb.push(0);
+        rgb.Push(0);
+        rgb.Push(0);
+        rgb.Push(0);
         i += 1;
     }
     return new Frame { w: w, h: h, rgb: rgb, hash: 0, non_black: 0 };
@@ -364,9 +364,9 @@ fn clear(f: Frame, color: int64) {
     var i: int64 = 0;
     while i < f.w * f.h {
         let base = i * 3;
-        f.rgb.set(base as int32, r);
-        f.rgb.set((base + 1) as int32, g);
-        f.rgb.set((base + 2) as int32, b);
+        f.rgb.Set(base as int32, r);
+        f.rgb.Set((base + 1) as int32, g);
+        f.rgb.Set((base + 2) as int32, b);
         i += 1;
     }
 }
@@ -376,9 +376,9 @@ fn plot(f: Frame, x: int64, y: int64, color: int64) {
         return;
     }
     let base = (y * f.w + x) * 3;
-    f.rgb.set(base as int32, color / 65536 % 256);
-    f.rgb.set((base + 1) as int32, color / 256 % 256);
-    f.rgb.set((base + 2) as int32, color % 256);
+    f.rgb.Set(base as int32, color / 65536 % 256);
+    f.rgb.Set((base + 1) as int32, color / 256 % 256);
+    f.rgb.Set((base + 2) as int32, color % 256);
 }
 
 fn fill_rect(f: Frame, x0: int64, y0: int64, w: int64, h: int64, color: int64) {
@@ -450,19 +450,19 @@ fn draw_number(f: Frame, x: int64, y: int64, value: int64, color: int64) {
     var v = value;
     if v < 0 { v = 0; }
     let digits = "0123456789";
-    var parts: List<int64> = list.new();
+    var parts: List<int64> = List.New();
     if v == 0 {
-        parts.push(0);
+        parts.Push(0);
     } else {
         while v > 0 {
-            parts.push(v % 10);
+            parts.Push(v % 10);
             v = v / 10;
         }
     }
-    var k = parts.len() - 1;
+    var k = parts.Len() - 1;
     var px = x;
     while k >= 0 {
-        draw_digit(f, px, y, parts.get(k as int32), color);
+        draw_digit(f, px, y, parts.Get(k as int32), color);
         px += 4;
         k -= 1;
     }
@@ -539,10 +539,10 @@ pub fn render(s: GameState) -> Frame {
     var hash: int64 = 1469598103934665603;
     var non_black: int64 = 0;
     i = 0;
-    while i < f.rgb.len() {
-        let v = f.rgb.get(i as int32);
+    while i < f.rgb.Len() {
+        let v = f.rgb.Get(i as int32);
         hash = (hash * 33 + v) % 9007199254740881;
-        if f.rgb.get(i as int32) != 0 {
+        if f.rgb.Get(i as int32) != 0 {
             non_black += 1;
         }
         i += 1;
@@ -579,12 +579,12 @@ fn xor8_raw(a: int64, b: int64) -> int64 {
 }
 
 fn build_xor_table() -> List<int64> {
-    var t: List<int64> = list.new();
+    var t: List<int64> = List.New();
     var a: int64 = 0;
     while a < 256 {
         var b: int64 = 0;
         while b < 256 {
-            t.push(a + b - 2 * bit_and8(a, b));
+            t.Push(a + b - 2 * bit_and8(a, b));
             b += 1;
         }
         a += 1;
@@ -597,7 +597,7 @@ fn xor8_table(t: List<int64>, a: int64, b: int64) -> int64 {
     var y = b % 256;
     if x < 0 { x = x + 256; }
     if y < 0 { y = y + 256; }
-    return t.get((x * 256 + y) as int32);
+    return t.Get((x * 256 + y) as int32);
 }
 
 fn xor32_table(t: List<int64>, a: int64, b: int64) -> int64 {
@@ -620,8 +620,8 @@ fn adler32(data: List<int64>) -> int64 {
     var a: int64 = 1;
     var b: int64 = 0;
     var i: int64 = 0;
-    while i < data.len() {
-        a = (a + data.get(i as int32)) % 65521;
+    while i < data.Len() {
+        a = (a + data.Get(i as int32)) % 65521;
         b = (b + a) % 65521;
         i += 1;
     }
@@ -643,10 +643,10 @@ fn crc_entry(index: int64, t: List<int64>) -> int64 {
 }
 
 fn build_crc_table(t: List<int64>) -> List<int64> {
-    var tab: List<int64> = list.new();
+    var tab: List<int64> = List.New();
     var n: int64 = 0;
     while n < 256 {
-        tab.push(crc_entry(n, t));
+        tab.Push(crc_entry(n, t));
         n += 1;
     }
     return tab;
@@ -655,9 +655,9 @@ fn build_crc_table(t: List<int64>) -> List<int64> {
 fn crc32_of(data: List<int64>, t: List<int64>, ctab: List<int64>) -> int64 {
     var c: int64 = 4294967295;
     var i: int64 = 0;
-    while i < data.len() {
-        let idx = xor32_table(t, c, data.get(i as int32)) % 256;
-        c = xor32_table(t, ctab.get(idx as int32), c / 256);
+    while i < data.Len() {
+        let idx = xor32_table(t, c, data.Get(i as int32)) % 256;
+        c = xor32_table(t, ctab.Get(idx as int32), c / 256);
         i += 1;
     }
     return xor32_table(t, c, 4294967295);
@@ -666,55 +666,55 @@ fn crc32_of(data: List<int64>, t: List<int64>, ctab: List<int64>) -> int64 {
 fn u32_bytes(v: int64, out: List<int64>) {
     var x = v % 4294967296;
     if x < 0 { x = x + 4294967296; }
-    out.push(x / 16777216);
-    out.push(x / 65536 % 256);
-    out.push(x / 256 % 256);
-    out.push(x % 256);
+    out.Push(x / 16777216);
+    out.Push(x / 65536 % 256);
+    out.Push(x / 256 % 256);
+    out.Push(x % 256);
 }
 
 fn chunk(kind: List<int64>, data: List<int64>, out: List<int64>, t: List<int64>, ctab: List<int64>) {
-    u32_bytes(data.len(), out);
-    var body: List<int64> = list.new();
+    u32_bytes(data.Len(), out);
+    var body: List<int64> = List.New();
     var k: int64 = 0;
     while k < 4 {
-        body.push(kind.get(k as int32));
+        body.Push(kind.Get(k as int32));
         k += 1;
     }
     var i: int64 = 0;
-    while i < data.len() {
-        body.push(data.get(i as int32));
+    while i < data.Len() {
+        body.Push(data.Get(i as int32));
         i += 1;
     }
     var j: int64 = 0;
-    while j < body.len() {
-        out.push(body.get(j as int32));
+    while j < body.Len() {
+        out.Push(body.Get(j as int32));
         j += 1;
     }
     u32_bytes(crc32_of(body, t, ctab), out);
 }
 
 fn zlib_stored(raw: List<int64>) -> List<int64> {
-    var out: List<int64> = list.new();
-    out.push(120);
-    out.push(1);
+    var out: List<int64> = List.New();
+    out.Push(120);
+    out.Push(1);
     var offset: int64 = 0;
-    let total = raw.len();
+    let total = raw.Len();
     while offset < total {
         var len = total - offset;
         if len > 65535 { len = 65535; }
         if offset + len >= total {
-            out.push(1);
+            out.Push(1);
         } else {
-            out.push(0);
+            out.Push(0);
         }
-        out.push(len % 256);
-        out.push(len / 256);
+        out.Push(len % 256);
+        out.Push(len / 256);
         let nlen = 65535 - len;
-        out.push(nlen % 256);
-        out.push(nlen / 256);
+        out.Push(nlen % 256);
+        out.Push(nlen / 256);
         var i: int64 = 0;
         while i < len {
-            out.push(raw.get((offset + i) as int32));
+            out.Push(raw.Get((offset + i) as int32));
             i += 1;
         }
         offset = offset + len;
@@ -724,13 +724,13 @@ fn zlib_stored(raw: List<int64>) -> List<int64> {
 }
 
 fn tag(name: string) -> List<int64> {
-    var out: List<int64> = list.new();
+    var out: List<int64> = List.New();
     var i: int64 = 0;
-    while i < name.len() {
-        let ch = name.substr(i as int32, 1);
+    while i < name.Len() {
+        let ch = name.Substr(i as int32, 1);
         let alpha = "abcdefghijklmnopqrstuvwxyz";
-        let found = alpha.index_of(ch);
-        out.push(found + 97);
+        let found = alpha.IndexOf(ch);
+        out.Push(found + 97);
         i += 1;
     }
     return out;
@@ -739,49 +739,49 @@ fn tag(name: string) -> List<int64> {
 fn png_encode(f: Frame) -> List<int64> {
     let t = build_xor_table();
     let ctab = build_crc_table(t);
-    var raw: List<int64> = list.new();
+    var raw: List<int64> = List.New();
     var y: int64 = 0;
     while y < f.h {
-        raw.push(0);
+        raw.Push(0);
         var x: int64 = 0;
         while x < f.w {
             let base = (y * f.w + x) * 3;
-            raw.push(f.rgb.get(base as int32) % 256);
-            raw.push(f.rgb.get((base + 1) as int32) % 256);
-            raw.push(f.rgb.get((base + 2) as int32) % 256);
+            raw.Push(f.rgb.Get(base as int32) % 256);
+            raw.Push(f.rgb.Get((base + 1) as int32) % 256);
+            raw.Push(f.rgb.Get((base + 2) as int32) % 256);
             x += 1;
         }
         y += 1;
     }
 
-    var ihdr: List<int64> = list.new();
+    var ihdr: List<int64> = List.New();
     u32_bytes(f.w, ihdr);
     u32_bytes(f.h, ihdr);
-    ihdr.push(8);
-    ihdr.push(2);
-    ihdr.push(0);
-    ihdr.push(0);
-    ihdr.push(0);
+    ihdr.Push(8);
+    ihdr.Push(2);
+    ihdr.Push(0);
+    ihdr.Push(0);
+    ihdr.Push(0);
 
-    var sig: List<int64> = list.new();
-    sig.push(137);
-    sig.push(80);
-    sig.push(78);
-    sig.push(71);
-    sig.push(13);
-    sig.push(10);
-    sig.push(26);
-    sig.push(10);
+    var sig: List<int64> = List.New();
+    sig.Push(137);
+    sig.Push(80);
+    sig.Push(78);
+    sig.Push(71);
+    sig.Push(13);
+    sig.Push(10);
+    sig.Push(26);
+    sig.Push(10);
 
-    var out: List<int64> = list.new();
+    var out: List<int64> = List.New();
     var i: int64 = 0;
     while i < 8 {
-        out.push(sig.get(i as int32));
+        out.Push(sig.Get(i as int32));
         i += 1;
     }
     chunk(tag("ihdr"), ihdr, out, t, ctab);
     chunk(tag("idat"), zlib_stored(raw), out, t, ctab);
-    var empty: List<int64> = list.new();
+    var empty: List<int64> = List.New();
     chunk(tag("iend"), empty, out, t, ctab);
     return out;
 }
@@ -790,24 +790,24 @@ fn hex_pair(v: int64) -> string {
     let digits = "0123456789abcdef";
     var x = v % 256;
     if x < 0 { x = x + 256; }
-    return digits.substr((x / 16) as int32, 1) + digits.substr((x % 16) as int32, 1);
+    return digits.Substr((x / 16) as int32, 1) + digits.Substr((x % 16) as int32, 1);
 }
 
 fn save_png(f: Frame, path: string) {
     let bytes = png_encode(f);
-    var parts: List<string> = list.new();
+    var parts: List<string> = List.New();
     var i: int64 = 0;
-    while i < bytes.len() {
-        parts.push(hex_pair(bytes.get(i as int32)));
+    while i < bytes.Len() {
+        parts.Push(hex_pair(bytes.Get(i as int32)));
         i += 1;
     }
-    fs.write_bytes(path, parts.join(""));
+    fs.write_bytes(path, parts.Join(""));
 }
 
 pub fn png_header_ok(path: string) -> bool {
     let hex = fs.read_bytes(path);
-    if hex.len() < 16 { return false; }
-    return hex.substr(0 as int32, 16) == "89504e470d0a1a0a";
+    if hex.Len() < 16 { return false; }
+    return hex.Substr(0 as int32, 16) == "89504e470d0a1a0a";
 }
 
 // ---------------------------------------------------------------------------
@@ -835,8 +835,8 @@ pub fn run_demo(verbose: bool) -> Demo2DReport {
     var s = new_state();
     let start = render(s);
     save_png(start, start_path);
-    var proofs: List<FrameProof> = list.new();
-    proofs.push(make_proof("start", start_path, start, s));
+    var proofs: List<FrameProof> = List.New();
+    proofs.Push(make_proof("start", start_path, start, s));
 
     var mid = start;
     var end = start;
@@ -849,13 +849,13 @@ pub fn run_demo(verbose: bool) -> Demo2DReport {
             mid = render(s);
             mid_at = f;
             save_png(mid, mid_path);
-            proofs.push(make_proof("mid", mid_path, mid, s));
+            proofs.Push(make_proof("mid", mid_path, mid, s));
         }
         if end_at < 0 && s.status == "win" {
             end = render(s);
             end_at = f;
             save_png(end, end_path);
-            proofs.push(make_proof("end", end_path, end, s));
+            proofs.Push(make_proof("end", end_path, end, s));
         }
         f += 1;
     }
@@ -863,13 +863,13 @@ pub fn run_demo(verbose: bool) -> Demo2DReport {
         mid_at = f - 1;
         mid = render(s);
         save_png(mid, mid_path);
-        proofs.push(make_proof("mid", mid_path, mid, s));
+        proofs.Push(make_proof("mid", mid_path, mid, s));
     }
     if end_at < 0 {
         end_at = f - 1;
         end = render(s);
         save_png(end, end_path);
-        proofs.push(make_proof("end", end_path, end, s));
+        proofs.Push(make_proof("end", end_path, end, s));
     }
 
     // Independent replay: no PNG writes, same scripted inputs, compare hashes.
@@ -898,19 +898,19 @@ pub fn run_demo(verbose: bool) -> Demo2DReport {
     };
 
     if verbose {
-        io.println("demo2d score={s.score} collisions={s.collisions} frames={s.frames} status={s.status}");
+        Io.Println("demo2d score={s.score} collisions={s.collisions} frames={s.frames} status={s.status}");
         var k: int64 = 0;
-        while k < report.frames.len() {
-            let p = report.frames.get(k as int32);
-            io.println("proof {p.name} path={p.path} hash={p.hash} non_black={p.non_black} score={p.score} collisions={p.collisions} png_ok={p.png_ok}");
+        while k < report.frames.Len() {
+            let p = report.frames.Get(k as int32);
+            Io.Println("proof {p.name} path={p.path} hash={p.hash} non_black={p.non_black} score={p.score} collisions={p.collisions} png_ok={p.png_ok}");
             k += 1;
         }
-        io.println("demo2d hash_stable={stable} replay_mid={h2_mid} replay_end={h2_end}");
+        Io.Println("demo2d hash_stable={stable} replay_mid={h2_mid} replay_end={h2_end}");
     }
     return report;
 }
 
 fn main() {
     let r = run_demo(true);
-    io.println("demo2d done score={r.score} collisions={r.collisions} hash_stable={r.hash_stable} proofs={r.frames.len()}");
+    Io.Println("demo2d done score={r.score} collisions={r.collisions} hash_stable={r.hash_stable} proofs={r.frames.Len()}");
 }

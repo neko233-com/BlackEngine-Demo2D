@@ -19,11 +19,11 @@ fn step_is_pure_and_wall_collision_counts() {
         i += 1;
     }
     // prev state untouched, and walking right into the brick block registers.
-    assert_eq(s0.x, 20.0);
-    assert_eq(s0.score, 0);
-    assert_eq(s0.collisions, 0);
-    assert_eq(a.x > 20.0, true);
-    assert_eq(a.collisions > 0, true);
+    AssertEq(s0.x, 20.0);
+    AssertEq(s0.score, 0);
+    AssertEq(s0.collisions, 0);
+    AssertEq(a.x > 20.0, true);
+    AssertEq(a.collisions > 0, true);
 }
 
 @test
@@ -37,43 +37,43 @@ fn step_replay_is_bitwise_deterministic() {
         b = demo.step(b, inp, DT);
         i += 1;
     }
-    assert_eq(a.x, b.x);
-    assert_eq(a.y, b.y);
-    assert_eq(a.score, b.score);
-    assert_eq(a.collisions, b.collisions);
-    assert_eq(a.collected.len(), b.collected.len());
+    AssertEq(a.x, b.x);
+    AssertEq(a.y, b.y);
+    AssertEq(a.score, b.score);
+    AssertEq(a.collisions, b.collisions);
+    AssertEq(a.collected.Len(), b.collected.Len());
 }
 
 @test
 fn report_has_three_png_proofs_and_stable_hashes() {
     let r = demo.run_demo(true);
-    assert_eq(r.frames.len(), 3);
-    assert_eq(r.score > 0, true);
-    assert_eq(r.hash_stable, true);
+    AssertEq(r.frames.Len(), 3);
+    AssertEq(r.score > 0, true);
+    AssertEq(r.hash_stable, true);
 
-    let p0 = r.frames.get(0 as int32);
-    let p1 = r.frames.get(1 as int32);
-    let p2 = r.frames.get(2 as int32);
-    assert_eq(p0.name, "start");
-    assert_eq(p1.name, "mid");
-    assert_eq(p2.name, "end");
-    assert_eq(p0.score, 0);
-    assert_eq(p2.score > 0, true);
+    let p0 = r.frames.Get(0 as int32);
+    let p1 = r.frames.Get(1 as int32);
+    let p2 = r.frames.Get(2 as int32);
+    AssertEq(p0.name, "start");
+    AssertEq(p1.name, "mid");
+    AssertEq(p2.name, "end");
+    AssertEq(p0.score, 0);
+    AssertEq(p2.score > 0, true);
 
     var i: int64 = 0;
-    while i < r.frames.len() {
-        let p = r.frames.get(i as int32);
+    while i < r.frames.Len() {
+        let p = r.frames.Get(i as int32);
         let hex = fs.read_bytes(p.path);
-        assert_eq(hex.len() > 64, true);
-        assert_eq(hex.substr(0 as int32, 16), "89504e470d0a1a0a");
-        assert_eq(p.png_ok, true);
-        assert_eq(p.non_black > 0, true);
-        assert_eq(p.hash != 0, true);
+        AssertEq(hex.Len() > 64, true);
+        AssertEq(hex.Substr(0 as int32, 16), "89504e470d0a1a0a");
+        AssertEq(p.png_ok, true);
+        AssertEq(p.non_black > 0, true);
+        AssertEq(p.hash != 0, true);
         i += 1;
     }
 
     let a = demo.png_header_ok(p0.path);
     let b = demo.png_header_ok(p2.path);
-    assert_eq(a, true);
-    assert_eq(b, true);
+    AssertEq(a, true);
+    AssertEq(b, true);
 }
