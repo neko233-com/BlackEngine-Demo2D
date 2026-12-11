@@ -1,0 +1,916 @@
+// BlackEngine-Demo2D — standalone, deterministic 2D gameplay demo.
+//
+// Pure Wang subset: software framebuffer + brick tilemap + stored-DEFLATE PNG.
+// No wall clock, no random source, no global mutable state, no graphics FFI.
+// step(state, input, dt) returns a new state; the collected list is copied.
+
+import fs;
+
+@version("1")
+
+let VIEW_W: int64 = 160;
+let VIEW_H: int64 = 90;
+let TILE: int64 = 8;
+let MAP_W: int64 = 30;
+let MAP_H: int64 = 18;
+let WORLD_W: int64 = 240;
+let WORLD_H: int64 = 144;
+let HALF: float64 = 3.0;
+let SPEED: float64 = 40.0;
+let ENEMY_SPEED: float64 = 18.0;
+let DT: float64 = 1.0 / 60.0;
+let COIN_COUNT: int64 = 5;
+let TOTAL_FRAMES: int64 = 900;
+
+// ---------------------------------------------------------------------------
+// Public data contracts
+// ---------------------------------------------------------------------------
+
+pub class InputState {
+    up: bool;
+    down: bool;
+    left: bool;
+    right: bool;
+}
+
+pub class GameState {
+    x: float64;
+    y: float64;
+    ex: float64;
+    ey: float64;
+    edir: int64;
+    collected: List<int64>;
+    score: int64;
+    collisions: int64;
+    frames: int64;
+    status: string;
+}
+
+pub class Camera {
+    x: int64;
+    y: int64;
+}
+
+pub class Frame {
+    w: int64;
+    h: int64;
+    rgb: List<int64>;
+    hash: int64;
+    non_black: int64;
+}
+
+pub class FrameProof {
+    name: string;
+    path: string;
+    hash: int64;
+    non_black: int64;
+    score: int64;
+    collisions: int64;
+    png_ok: bool;
+}
+
+pub class Demo2DReport {
+    frames: List<FrameProof>;
+    score: int64;
+    collisions: int64;
+    hash_stable: bool;
+}
+
+// ---------------------------------------------------------------------------
+// Simulation (pure)
+// ---------------------------------------------------------------------------
+
+pub fn input_new(up: bool, down: bool, left: bool, right: bool) -> InputState {
+    return new InputState { up: up, down: down, left: left, right: right };
+}
+
+pub fn input_none() -> InputState {
+    return new InputState { up: false, down: false, left: false, right: false };
+}
+
+pub fn new_state() -> GameState {
+    let picked: List<int64> = list.new();
+    return new GameState {
+        x: 2.0 * (TILE as float64) + (TILE as float64) / 2.0,
+        y: 2.0 * (TILE as float64) + (TILE as float64) / 2.0,
+        ex: 6.0 * (TILE as float64) + (TILE as float64) / 2.0,
+        ey: 14.0 * (TILE as float64) + (TILE as float64) / 2.0,
+        edir: 1,
+        collected: picked,
+        score: 0,
+        collisions: 0,
+        frames: 0,
+        status: "play",
+    };
+}
+
+fn copy_state(prev: GameState) -> GameState {
+    var picked: List<int64> = list.new();
+    var i: int64 = 0;
+    while i < prev.collected.len() {
+        picked.push(prev.collected.get(i as int32));
+        i += 1;
+    }
+    return new GameState {
+        x: prev.x,
+        y: prev.y,
+        ex: prev.ex,
+        ey: prev.ey,
+        edir: prev.edir,
+        collected: picked,
+        score: prev.score,
+        collisions: prev.collisions,
+        frames: prev.frames,
+        status: prev.status,
+    };
+}
+
+pub fn is_wall(cx: int64, cy: int64) -> bool {
+    if cx < 0 || cy < 0 || cx >= MAP_W || cy >= MAP_H {
+        return true;
+    }
+    if cx == 0 || cy == 0 || cx == MAP_W - 1 || cy == MAP_H - 1 {
+        return true;
+    }
+    if cx >= 8 && cx <= 11 && cy >= 7 && cy <= 10 {
+        return true;
+    }
+    if cx >= 18 && cx <= 20 && cy >= 3 && cy <= 6 {
+        return true;
+    }
+    if cx >= 18 && cx <= 20 && cy >= 11 && cy <= 14 {
+        return true;
+    }
+    return false;
+}
+
+fn cell_of(v: float64) -> int64 {
+    let q = (v / (TILE as float64)) as int64;
+    let back = (q as float64) * (TILE as float64);
+    if back > v {
+        return q - 1;
+    }
+    return q;
+}
+
+fn touches_wall(x: float64, y: float64) -> bool {
+    let x0 = cell_of(x - HALF);
+    let x1 = cell_of(x + HALF);
+    let y0 = cell_of(y - HALF);
+    let y1 = cell_of(y + HALF);
+    var cy = y0;
+    while cy <= y1 {
+        var cx = x0;
+        while cx <= x1 {
+            if is_wall(cx, cy) {
+                return true;
+            }
+            cx += 1;
+        }
+        cy += 1;
+    }
+    return false;
+}
+
+fn coin_cx(i: int64) -> int64 {
+    if i == 0 { return 4; }
+    if i == 1 { return 13; }
+    if i == 2 { return 14; }
+    if i == 3 { return 24; }
+    return 26;
+}
+
+fn coin_cy(i: int64) -> int64 {
+    if i == 0 { return 3; }
+    if i == 1 { return 2; }
+    if i == 2 { return 14; }
+    if i == 3 { return 7; }
+    return 15;
+}
+
+fn already_collected(s: GameState, i: int64) -> bool {
+    var k: int64 = 0;
+    while k < s.collected.len() {
+        if s.collected.get(k as int32) == i {
+            return true;
+        }
+        k += 1;
+    }
+    return false;
+}
+
+fn absf(v: float64) -> float64 {
+    if v < 0.0 { return -v; }
+    return v;
+}
+
+// One deterministic simulation step. prev is never mutated.
+pub fn step(prev: GameState, inp: InputState, dt: float64) -> GameState {
+    var next = copy_state(prev);
+    if next.status == "win" {
+        return next;
+    }
+
+    var dx: float64 = 0.0;
+    var dy: float64 = 0.0;
+    if inp.right { dx = dx + 1.0; }
+    if inp.left { dx = dx - 1.0; }
+    if inp.down { dy = dy + 1.0; }
+    if inp.up { dy = dy - 1.0; }
+    if dx != 0.0 && dy != 0.0 {
+        dx = dx / 1.41421356;
+        dy = dy / 1.41421356;
+    }
+
+    let nx = next.x + dx * SPEED * dt;
+    if touches_wall(nx, next.y) {
+        next.collisions += 1;
+    } else {
+        next.x = nx;
+    }
+    let ny = next.y + dy * SPEED * dt;
+    if touches_wall(next.x, ny) {
+        next.collisions += 1;
+    } else {
+        next.y = ny;
+    }
+
+    var ex = next.ex + (next.edir as float64) * ENEMY_SPEED * dt;
+    let ex_min = 4.0 * (TILE as float64) + HALF;
+    let ex_max = 7.0 * (TILE as float64) + HALF;
+    if ex > ex_max {
+        ex = ex_max - (ex - ex_max);
+        next.edir = -1;
+    }
+    if ex < ex_min {
+        ex = ex_min + (ex_min - ex);
+        next.edir = 1;
+    }
+    next.ex = ex;
+
+    if absf(next.x - next.ex) < HALF + 3.0 && absf(next.y - next.ey) < HALF + 3.0 {
+        next.collisions += 1;
+        next.x = 2.0 * (TILE as float64) + (TILE as float64) / 2.0;
+        next.y = 2.0 * (TILE as float64) + (TILE as float64) / 2.0;
+    }
+
+    var i: int64 = 0;
+    while i < COIN_COUNT {
+        if !already_collected(next, i) {
+            let tx = (coin_cx(i) as float64) * (TILE as float64) + (TILE as float64) / 2.0;
+            let ty = (coin_cy(i) as float64) * (TILE as float64) + (TILE as float64) / 2.0;
+            if absf(next.x - tx) < 5.0 && absf(next.y - ty) < 5.0 {
+                next.collected.push(i);
+                next.score += 1;
+            }
+        }
+        i += 1;
+    }
+    if next.score >= COIN_COUNT {
+        next.status = "win";
+    }
+    next.frames += 1;
+    return next;
+}
+
+// Deterministic scripted action state: walk toward the next uncollected coin,
+// alternating axis preference every 30 frames so a brick wall cannot trap it.
+pub fn bot_input(s: GameState) -> InputState {
+    if s.status == "win" {
+        return input_none();
+    }
+    // Deterministic scripted bump: walk into the left border first so the mid
+    // proof frame shows an actual tile collision before any coin is collected.
+    if s.frames >= 10 && s.frames <= 45 {
+        return input_new(false, false, true, false);
+    }
+    var target: int64 = 0;
+    while target < COIN_COUNT && already_collected(s, target) {
+        target += 1;
+    }
+    if target >= COIN_COUNT {
+        return input_none();
+    }
+    let tx = (coin_cx(target) as float64) * (TILE as float64) + (TILE as float64) / 2.0;
+    let ty = (coin_cy(target) as float64) * (TILE as float64) + (TILE as float64) / 2.0;
+    let dx = tx - s.x;
+    let dy = ty - s.y;
+    var want_x: bool = absf(dx) >= absf(dy);
+    if (s.frames / 30) % 2 == 1 {
+        want_x = !want_x;
+    }
+    var move_left = false;
+    var move_right = false;
+    var move_up = false;
+    var move_down = false;
+    if want_x {
+        if dx > 1.0 { move_right = true; }
+        if dx < -1.0 { move_left = true; }
+        if absf(dx) <= 1.0 {
+            if dy > 1.0 { move_down = true; }
+            if dy < -1.0 { move_up = true; }
+        }
+    } else {
+        if dy > 1.0 { move_down = true; }
+        if dy < -1.0 { move_up = true; }
+        if absf(dy) <= 1.0 {
+            if dx > 1.0 { move_right = true; }
+            if dx < -1.0 { move_left = true; }
+        }
+    }
+    return input_new(move_up, move_down, move_left, move_right);
+}
+
+pub fn camera_of(s: GameState) -> Camera {
+    var cx = (s.x as int64) - VIEW_W / 2;
+    var cy = (s.y as int64) - VIEW_H / 2;
+    if cx < 0 { cx = 0; }
+    if cy < 0 { cy = 0; }
+    if cx > WORLD_W - VIEW_W { cx = WORLD_W - VIEW_W; }
+    if cy > WORLD_H - VIEW_H { cy = WORLD_H - VIEW_H; }
+    return new Camera { x: cx, y: cy };
+}
+
+// ---------------------------------------------------------------------------
+// Software framebuffer
+// ---------------------------------------------------------------------------
+
+pub fn image_new(w: int64, h: int64) -> Frame {
+    var rgb: List<int64> = list.new();
+    var i: int64 = 0;
+    while i < w * h {
+        rgb.push(0);
+        rgb.push(0);
+        rgb.push(0);
+        i += 1;
+    }
+    return new Frame { w: w, h: h, rgb: rgb, hash: 0, non_black: 0 };
+}
+
+fn clamp_byte(v: int64) -> int64 {
+    if v < 0 { return 0; }
+    if v > 255 { return 255; }
+    return v;
+}
+
+pub fn pack_rgb(r: int64, g: int64, b: int64) -> int64 {
+    return clamp_byte(r) * 65536 + clamp_byte(g) * 256 + clamp_byte(b);
+}
+
+fn clear(f: Frame, color: int64) {
+    let r = color / 65536 % 256;
+    let g = color / 256 % 256;
+    let b = color % 256;
+    var i: int64 = 0;
+    while i < f.w * f.h {
+        let base = i * 3;
+        f.rgb.set(base as int32, r);
+        f.rgb.set((base + 1) as int32, g);
+        f.rgb.set((base + 2) as int32, b);
+        i += 1;
+    }
+}
+
+fn plot(f: Frame, x: int64, y: int64, color: int64) {
+    if x < 0 || y < 0 || x >= f.w || y >= f.h {
+        return;
+    }
+    let base = (y * f.w + x) * 3;
+    f.rgb.set(base as int32, color / 65536 % 256);
+    f.rgb.set((base + 1) as int32, color / 256 % 256);
+    f.rgb.set((base + 2) as int32, color % 256);
+}
+
+fn fill_rect(f: Frame, x0: int64, y0: int64, w: int64, h: int64, color: int64) {
+    var y = y0;
+    while y < y0 + h {
+        var x = x0;
+        while x < x0 + w {
+            plot(f, x, y, color);
+            x += 1;
+        }
+        y += 1;
+    }
+}
+
+// 3x5 digit font, one 3-bit row mask per scanline.
+fn glyph_row(d: int64, r: int64) -> int64 {
+    if d == 0 {
+        let m = [7, 5, 5, 5, 7];
+        return m[r as int32];
+    }
+    if d == 1 {
+        let m = [2, 6, 2, 2, 7];
+        return m[r as int32];
+    }
+    if d == 2 {
+        let m = [7, 1, 7, 4, 7];
+        return m[r as int32];
+    }
+    if d == 3 {
+        let m = [7, 1, 7, 1, 7];
+        return m[r as int32];
+    }
+    if d == 4 {
+        let m = [5, 5, 7, 1, 1];
+        return m[r as int32];
+    }
+    if d == 5 {
+        let m = [7, 4, 7, 1, 7];
+        return m[r as int32];
+    }
+    if d == 6 {
+        let m = [7, 4, 7, 5, 7];
+        return m[r as int32];
+    }
+    if d == 7 {
+        let m = [7, 1, 2, 2, 2];
+        return m[r as int32];
+    }
+    if d == 8 {
+        let m = [7, 5, 7, 5, 7];
+        return m[r as int32];
+    }
+    let m = [7, 5, 7, 1, 7];
+    return m[r as int32];
+}
+
+fn draw_digit(f: Frame, x: int64, y: int64, d: int64, color: int64) {
+    var r: int64 = 0;
+    while r < 5 {
+        let row = glyph_row(d, r);
+        if row / 4 % 2 == 1 { plot(f, x, y + r, color); }
+        if row / 2 % 2 == 1 { plot(f, x + 1, y + r, color); }
+        if row % 2 == 1 { plot(f, x + 2, y + r, color); }
+        r += 1;
+    }
+}
+
+fn draw_number(f: Frame, x: int64, y: int64, value: int64, color: int64) {
+    var v = value;
+    if v < 0 { v = 0; }
+    let digits = "0123456789";
+    var parts: List<int64> = list.new();
+    if v == 0 {
+        parts.push(0);
+    } else {
+        while v > 0 {
+            parts.push(v % 10);
+            v = v / 10;
+        }
+    }
+    var k = parts.len() - 1;
+    var px = x;
+    while k >= 0 {
+        draw_digit(f, px, y, parts.get(k as int32), color);
+        px += 4;
+        k -= 1;
+    }
+}
+
+pub fn render(s: GameState) -> Frame {
+    let f = image_new(VIEW_W, VIEW_H);
+    clear(f, pack_rgb(28, 36, 48));
+    let cam = camera_of(s);
+
+    // Procedural brick tilemap: floor checker + brick walls with mortar.
+    let cx0 = cam.x / TILE;
+    let cy0 = cam.y / TILE;
+    let cx1 = (cam.x + VIEW_W) / TILE;
+    let cy1 = (cam.y + VIEW_H) / TILE;
+    var cy = cy0;
+    while cy <= cy1 {
+        var cx = cx0;
+        while cx <= cx1 {
+            let sx = cx * TILE - cam.x;
+            let sy = cy * TILE - cam.y;
+            if is_wall(cx, cy) {
+                fill_rect(f, sx, sy, TILE, TILE, pack_rgb(150, 92, 58));
+                fill_rect(f, sx, sy + 3, TILE, 1, pack_rgb(78, 48, 32));
+                fill_rect(f, sx, sy + 6, TILE, 1, pack_rgb(78, 48, 32));
+                let seam = sx + 3;
+                if (cy / 2) % 2 == 1 { fill_rect(f, seam, sy, 1, 3, pack_rgb(78, 48, 32)); }
+                fill_rect(f, sx + 6, sy + 3, 1, 3, pack_rgb(78, 48, 32));
+                if (cy / 2) % 2 == 1 { fill_rect(f, seam, sy + 6, 1, 2, pack_rgb(78, 48, 32)); }
+            } else {
+                var floor_col = pack_rgb(52, 64, 76);
+                if (cx + cy) % 2 == 0 {
+                    floor_col = pack_rgb(60, 74, 88);
+                }
+                fill_rect(f, sx, sy, TILE, TILE, floor_col);
+                plot(f, sx, sy, pack_rgb(72, 88, 104));
+            }
+            cx += 1;
+        }
+        cy += 1;
+    }
+
+    // Coins (gold squares with a bright centre).
+    var i: int64 = 0;
+    while i < COIN_COUNT {
+        if !already_collected(s, i) {
+            let tx = coin_cx(i) * TILE - cam.x + 2;
+            let ty = coin_cy(i) * TILE - cam.y + 2;
+            fill_rect(f, tx, ty, 4, 4, pack_rgb(226, 178, 44));
+            fill_rect(f, tx + 1, ty + 1, 2, 2, pack_rgb(255, 234, 120));
+        }
+        i += 1;
+    }
+
+    // Enemy (red) and player (cyan) as solid sprite placeholders.
+    let ex = (s.ex as int64) - cam.x - 3;
+    let ey = (s.ey as int64) - cam.y - 3;
+    fill_rect(f, ex, ey, 6, 6, pack_rgb(214, 72, 72));
+    fill_rect(f, ex + 1, ey + 1, 2, 2, pack_rgb(255, 180, 120));
+    let px = (s.x as int64) - cam.x - 3;
+    let py = (s.y as int64) - cam.y - 3;
+    fill_rect(f, px, py, 6, 6, pack_rgb(56, 214, 224));
+    fill_rect(f, px + 2, py + 2, 2, 2, pack_rgb(240, 255, 255));
+
+    // HUD bar: score, collisions, status.
+    fill_rect(f, 0, 0, VIEW_W, 9, pack_rgb(14, 18, 26));
+    fill_rect(f, 3, 2, 3, 5, pack_rgb(226, 178, 44));
+    draw_number(f, 9, 2, s.score, pack_rgb(255, 236, 150));
+    draw_number(f, 36, 2, s.collisions, pack_rgb(180, 200, 220));
+    if s.status == "win" {
+        fill_rect(f, VIEW_W - 22, 2, 18, 5, pack_rgb(70, 210, 110));
+    }
+
+    var hash: int64 = 1469598103934665603;
+    var non_black: int64 = 0;
+    i = 0;
+    while i < f.rgb.len() {
+        let v = f.rgb.get(i as int32);
+        hash = (hash * 33 + v) % 9007199254740881;
+        if f.rgb.get(i as int32) != 0 {
+            non_black += 1;
+        }
+        i += 1;
+    }
+    f.hash = hash;
+    f.non_black = non_black;
+    return f;
+}
+
+// ---------------------------------------------------------------------------
+// PNG writer (stored DEFLATE, no FFI)
+// ---------------------------------------------------------------------------
+
+fn bit_and8(a: int64, b: int64) -> int64 {
+    var out: int64 = 0;
+    var p: int64 = 1;
+    var i: int64 = 0;
+    while i < 8 {
+        if a / p % 2 == 1 && b / p % 2 == 1 {
+            out = out + p;
+        }
+        p = p * 2;
+        i += 1;
+    }
+    return out;
+}
+
+fn xor8_raw(a: int64, b: int64) -> int64 {
+    var x = a % 256;
+    var y = b % 256;
+    if x < 0 { x = x + 256; }
+    if y < 0 { y = y + 256; }
+    return x + y - 2 * bit_and8(x, y);
+}
+
+fn build_xor_table() -> List<int64> {
+    var t: List<int64> = list.new();
+    var a: int64 = 0;
+    while a < 256 {
+        var b: int64 = 0;
+        while b < 256 {
+            t.push(a + b - 2 * bit_and8(a, b));
+            b += 1;
+        }
+        a += 1;
+    }
+    return t;
+}
+
+fn xor8_table(t: List<int64>, a: int64, b: int64) -> int64 {
+    var x = a % 256;
+    var y = b % 256;
+    if x < 0 { x = x + 256; }
+    if y < 0 { y = y + 256; }
+    return t.get((x * 256 + y) as int32);
+}
+
+fn xor32_table(t: List<int64>, a: int64, b: int64) -> int64 {
+    let r0 = xor8_table(t, a % 256, b % 256);
+    let r1 = xor8_table(t, a / 256 % 256, b / 256 % 256);
+    let r2 = xor8_table(t, a / 65536 % 256, b / 65536 % 256);
+    let r3 = xor8_table(t, a / 16777216 % 256, b / 16777216 % 256);
+    return r3 * 16777216 + r2 * 65536 + r1 * 256 + r0;
+}
+
+fn xor32(a: int64, b: int64) -> int64 {
+    let r0 = xor8_raw(a % 256, b % 256);
+    let r1 = xor8_raw(a / 256 % 256, b / 256 % 256);
+    let r2 = xor8_raw(a / 65536 % 256, b / 65536 % 256);
+    let r3 = xor8_raw(a / 16777216 % 256, b / 16777216 % 256);
+    return r3 * 16777216 + r2 * 65536 + r1 * 256 + r0;
+}
+
+fn adler32(data: List<int64>) -> int64 {
+    var a: int64 = 1;
+    var b: int64 = 0;
+    var i: int64 = 0;
+    while i < data.len() {
+        a = (a + data.get(i as int32)) % 65521;
+        b = (b + a) % 65521;
+        i += 1;
+    }
+    return b * 65536 + a;
+}
+
+fn crc_entry(index: int64, t: List<int64>) -> int64 {
+    var c = index;
+    var k: int64 = 0;
+    while k < 8 {
+        if c % 2 == 1 {
+            c = xor32_table(t, c / 2, 3988292384);
+        } else {
+            c = c / 2;
+        }
+        k += 1;
+    }
+    return c;
+}
+
+fn build_crc_table(t: List<int64>) -> List<int64> {
+    var tab: List<int64> = list.new();
+    var n: int64 = 0;
+    while n < 256 {
+        tab.push(crc_entry(n, t));
+        n += 1;
+    }
+    return tab;
+}
+
+fn crc32_of(data: List<int64>, t: List<int64>, ctab: List<int64>) -> int64 {
+    var c: int64 = 4294967295;
+    var i: int64 = 0;
+    while i < data.len() {
+        let idx = xor32_table(t, c, data.get(i as int32)) % 256;
+        c = xor32_table(t, ctab.get(idx as int32), c / 256);
+        i += 1;
+    }
+    return xor32_table(t, c, 4294967295);
+}
+
+fn u32_bytes(v: int64, out: List<int64>) {
+    var x = v % 4294967296;
+    if x < 0 { x = x + 4294967296; }
+    out.push(x / 16777216);
+    out.push(x / 65536 % 256);
+    out.push(x / 256 % 256);
+    out.push(x % 256);
+}
+
+fn chunk(kind: List<int64>, data: List<int64>, out: List<int64>, t: List<int64>, ctab: List<int64>) {
+    u32_bytes(data.len(), out);
+    var body: List<int64> = list.new();
+    var k: int64 = 0;
+    while k < 4 {
+        body.push(kind.get(k as int32));
+        k += 1;
+    }
+    var i: int64 = 0;
+    while i < data.len() {
+        body.push(data.get(i as int32));
+        i += 1;
+    }
+    var j: int64 = 0;
+    while j < body.len() {
+        out.push(body.get(j as int32));
+        j += 1;
+    }
+    u32_bytes(crc32_of(body, t, ctab), out);
+}
+
+fn zlib_stored(raw: List<int64>) -> List<int64> {
+    var out: List<int64> = list.new();
+    out.push(120);
+    out.push(1);
+    var offset: int64 = 0;
+    let total = raw.len();
+    while offset < total {
+        var len = total - offset;
+        if len > 65535 { len = 65535; }
+        if offset + len >= total {
+            out.push(1);
+        } else {
+            out.push(0);
+        }
+        out.push(len % 256);
+        out.push(len / 256);
+        let nlen = 65535 - len;
+        out.push(nlen % 256);
+        out.push(nlen / 256);
+        var i: int64 = 0;
+        while i < len {
+            out.push(raw.get((offset + i) as int32));
+            i += 1;
+        }
+        offset = offset + len;
+    }
+    u32_bytes(adler32(raw), out);
+    return out;
+}
+
+fn tag(name: string) -> List<int64> {
+    var out: List<int64> = list.new();
+    var i: int64 = 0;
+    while i < name.len() {
+        let ch = name.substr(i as int32, 1);
+        let alpha = "abcdefghijklmnopqrstuvwxyz";
+        let found = alpha.index_of(ch);
+        out.push(found + 97);
+        i += 1;
+    }
+    return out;
+}
+
+fn png_encode(f: Frame) -> List<int64> {
+    let t = build_xor_table();
+    let ctab = build_crc_table(t);
+    var raw: List<int64> = list.new();
+    var y: int64 = 0;
+    while y < f.h {
+        raw.push(0);
+        var x: int64 = 0;
+        while x < f.w {
+            let base = (y * f.w + x) * 3;
+            raw.push(f.rgb.get(base as int32) % 256);
+            raw.push(f.rgb.get((base + 1) as int32) % 256);
+            raw.push(f.rgb.get((base + 2) as int32) % 256);
+            x += 1;
+        }
+        y += 1;
+    }
+
+    var ihdr: List<int64> = list.new();
+    u32_bytes(f.w, ihdr);
+    u32_bytes(f.h, ihdr);
+    ihdr.push(8);
+    ihdr.push(2);
+    ihdr.push(0);
+    ihdr.push(0);
+    ihdr.push(0);
+
+    var sig: List<int64> = list.new();
+    sig.push(137);
+    sig.push(80);
+    sig.push(78);
+    sig.push(71);
+    sig.push(13);
+    sig.push(10);
+    sig.push(26);
+    sig.push(10);
+
+    var out: List<int64> = list.new();
+    var i: int64 = 0;
+    while i < 8 {
+        out.push(sig.get(i as int32));
+        i += 1;
+    }
+    chunk(tag("ihdr"), ihdr, out, t, ctab);
+    chunk(tag("idat"), zlib_stored(raw), out, t, ctab);
+    var empty: List<int64> = list.new();
+    chunk(tag("iend"), empty, out, t, ctab);
+    return out;
+}
+
+fn hex_pair(v: int64) -> string {
+    let digits = "0123456789abcdef";
+    var x = v % 256;
+    if x < 0 { x = x + 256; }
+    return digits.substr((x / 16) as int32, 1) + digits.substr((x % 16) as int32, 1);
+}
+
+fn save_png(f: Frame, path: string) {
+    let bytes = png_encode(f);
+    var parts: List<string> = list.new();
+    var i: int64 = 0;
+    while i < bytes.len() {
+        parts.push(hex_pair(bytes.get(i as int32)));
+        i += 1;
+    }
+    fs.write_bytes(path, parts.join(""));
+}
+
+pub fn png_header_ok(path: string) -> bool {
+    let hex = fs.read_bytes(path);
+    if hex.len() < 16 { return false; }
+    return hex.substr(0 as int32, 16) == "89504e470d0a1a0a";
+}
+
+// ---------------------------------------------------------------------------
+// Runner + deterministic proof
+// ---------------------------------------------------------------------------
+
+fn make_proof(name: string, path: string, f: Frame, s: GameState) -> FrameProof {
+    return new FrameProof {
+        name: name,
+        path: path,
+        hash: f.hash,
+        non_black: f.non_black,
+        score: s.score,
+        collisions: s.collisions,
+        png_ok: png_header_ok(path),
+    };
+}
+
+pub fn run_demo(verbose: bool) -> Demo2DReport {
+    fs.mkdir_all("build/shots");
+    let start_path = "build/shots/demo2d-start.png";
+    let mid_path = "build/shots/demo2d-mid.png";
+    let end_path = "build/shots/demo2d-end.png";
+
+    var s = new_state();
+    let start = render(s);
+    save_png(start, start_path);
+    var proofs: List<FrameProof> = list.new();
+    proofs.push(make_proof("start", start_path, start, s));
+
+    var mid = start;
+    var end = start;
+    var mid_at: int64 = -1;
+    var end_at: int64 = -1;
+    var f: int64 = 0;
+    while f < TOTAL_FRAMES && s.status != "win" {
+        s = step(s, bot_input(s), DT);
+        if mid_at < 0 && (f == 60 || (f > 20 && s.collisions > 0)) {
+            mid = render(s);
+            mid_at = f;
+            save_png(mid, mid_path);
+            proofs.push(make_proof("mid", mid_path, mid, s));
+        }
+        if end_at < 0 && s.status == "win" {
+            end = render(s);
+            end_at = f;
+            save_png(end, end_path);
+            proofs.push(make_proof("end", end_path, end, s));
+        }
+        f += 1;
+    }
+    if mid_at < 0 {
+        mid_at = f - 1;
+        mid = render(s);
+        save_png(mid, mid_path);
+        proofs.push(make_proof("mid", mid_path, mid, s));
+    }
+    if end_at < 0 {
+        end_at = f - 1;
+        end = render(s);
+        save_png(end, end_path);
+        proofs.push(make_proof("end", end_path, end, s));
+    }
+
+    // Independent replay: no PNG writes, same scripted inputs, compare hashes.
+    var s2 = new_state();
+    let h2_start = render(s2).hash;
+    var h2_mid: int64 = -1;
+    var h2_end: int64 = -1;
+    var g: int64 = 0;
+    while g <= end_at {
+        s2 = step(s2, bot_input(s2), DT);
+        if g == mid_at {
+            h2_mid = render(s2).hash;
+        }
+        if g == end_at {
+            h2_end = render(s2).hash;
+        }
+        g += 1;
+    }
+    let stable = start.hash == h2_start && mid.hash == h2_mid && end.hash == h2_end;
+
+    let report = new Demo2DReport {
+        frames: proofs,
+        score: s.score,
+        collisions: s.collisions,
+        hash_stable: stable,
+    };
+
+    if verbose {
+        io.println("demo2d score={s.score} collisions={s.collisions} frames={s.frames} status={s.status}");
+        var k: int64 = 0;
+        while k < report.frames.len() {
+            let p = report.frames.get(k as int32);
+            io.println("proof {p.name} path={p.path} hash={p.hash} non_black={p.non_black} score={p.score} collisions={p.collisions} png_ok={p.png_ok}");
+            k += 1;
+        }
+        io.println("demo2d hash_stable={stable} replay_mid={h2_mid} replay_end={h2_end}");
+    }
+    return report;
+}
+
+fn main() {
+    let r = run_demo(true);
+    io.println("demo2d done score={r.score} collisions={r.collisions} hash_stable={r.hash_stable} proofs={r.frames.len()}");
+}
