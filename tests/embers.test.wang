@@ -1,0 +1,184 @@
+import "../src/spell.wang" as fx;
+import "../src/embers.wang" as emb;
+@version("1")
+
+fn setup(id: int64) -> fx.Field {
+    let f = fx.begin(id, 1, 64.0, 64.0, 80.0, 64.0);
+    f.foes.Push(fx.foe(1, 80.0, 64.0, 100));
+    return f;
+}
+
+// Each call consumes n simulation steps unless the cast ends first.
+fn advance(f: fx.Field, n: int64) -> int64 {
+    var total: int64 = 0;
+    var ticks: int64 = 0;
+    while (ticks < n && f.age > 0 && f.age <= 60) {
+        f.dots.Clear();
+        var i: int32 = 0;
+        while (i < f.foes.Len()) {
+            let e = f.foes.Get(i);
+            e.dmg = 0;
+            i += 1;
+        }
+        emb.step(f);
+        i = 0;
+        while (i < f.foes.Len()) {
+            total += f.foes.Get(i).dmg;
+            i += 1;
+        }
+        if (f.age != 0) { f.age += 1; }
+        ticks += 1;
+    }
+    return total;
+}
+
+@test
+fn fireball_floor_outlives_first_target_but_expires() {
+    let f = setup(10);
+    AssertEq(advance(f, 3), 0);
+    AssertEq(advance(f, 1), 1);
+    let x = f.x;
+    f.foes.Clear();
+    f.foes.Push(fx.foe(2, x, 73.0, 100));
+    f.foes.Push(fx.foe(3, x, 82.0, 100));
+    f.px = 10.0;
+    AssertEq(advance(f, 7), 0);
+    AssertEq(advance(f, 1), 1);
+    AssertEq(f.foes.Get(1).dmg, 0);
+    AssertEq(f.x, x);
+    AssertEq(advance(f, 24), 3);
+    AssertEq(f.age, 0);
+}
+
+@test
+fn rocket_flies_then_damages_a_disc_once() {
+    let f = setup(11);
+    f.foes.Push(fx.foe(2, 80.0, 84.0, 100));
+    f.foes.Push(fx.foe(3, 80.0, 94.0, 100));
+    AssertEq(advance(f, 3), 0);
+    Assert(f.x > 64.0 && f.x < 80.0 && f.dots.Len() == 20);
+    Assert(f.dots.Get(8) > f.dots.Get(12) && f.dots.Get(12) > f.dots.Get(16));
+    AssertEq(advance(f, 2), 6);
+    AssertEq(f.foes.Get(1).dmg, 3);
+    AssertEq(f.foes.Get(2).dmg, 0);
+    AssertEq(advance(f, 6), 0);
+    AssertEq(f.age, 0);
+}
+
+@test
+fn prism_requires_impact_for_side_branches() {
+    let f = setup(12);
+    f.foes.Push(fx.foe(2, 80.0, 74.0, 100));
+    f.foes.Push(fx.foe(3, 80.0, 54.0, 100));
+    AssertEq(advance(f, 4), 1);
+    AssertEq(advance(f, 2), 2);
+    AssertEq(f.foes.Get(0).dmg, 0);
+    AssertEq(f.marks.Len(), 2);
+    let miss = setup(12);
+    miss.foes.Clear();
+    miss.foes.Push(fx.foe(4, 80.0, 74.0, 100));
+    AssertEq(advance(miss, 10), 0);
+    AssertEq(miss.mode, 0);
+}
+
+@test
+fn bank_resets_contacts_only_at_wall_and_drill_gains_power() {
+    let f = fx.begin(13, 1, 220.0, 64.0, 232.0, 64.0);
+    f.foes.Push(fx.foe(1, 232.0, 64.0, 100));
+    AssertEq(advance(f, 4), 1);
+    AssertEq(advance(f, 3), 1);
+    Assert(f.vx < 0.0);
+    let d = setup(19);
+    d.foes.Push(fx.foe(2, 92.0, 64.0, 100));
+    AssertEq(advance(d, 4), 1);
+    AssertEq(advance(d, 4), 2);
+    AssertEq(d.marks.Len(), 2);
+}
+
+@test
+fn wisp_steers_but_pinball_keeps_flying_to_unhit_foes() {
+    let f = setup(14);
+    advance(f, 1);
+    let target = f.foes.Get(0);
+    target.y = 82.0;
+    advance(f, 1);
+    Assert(f.vy > 0.0);
+    AssertEq(advance(f, 10), 1);
+    AssertEq(f.age, 0);
+    let p = setup(20);
+    p.foes.Push(fx.foe(2, 80.0, 84.0, 100));
+    AssertEq(advance(p, 5), 1);
+    AssertEq(advance(p, 15), 1);
+    AssertEq(p.marks.Get(0), 1);
+    AssertEq(p.marks.Get(1), 2);
+}
+
+@test
+fn cinders_mark_then_trigger_after_the_head_passes() {
+    let f = setup(15);
+    AssertEq(advance(f, 17), 0);
+    AssertEq(advance(f, 1), 1);
+    Assert(f.x > 96.0);
+    AssertEq(advance(f, 20), 0);
+    AssertEq(f.age, 0);
+}
+
+@test
+fn crossing_scattering_and_converging_branches() {
+    let h = setup(16);
+    AssertEq(advance(h, 3), 0);
+    AssertEq(advance(h, 1), 2);
+    let a = setup(17);
+    a.foes.Push(fx.foe(2, 72.0, 76.0, 100));
+    AssertEq(advance(a, 3), 0);
+    AssertEq(a.mode, 0);
+    advance(a, 1);
+    AssertEq(a.mode, 1);
+    Assert(advance(a, 4) >= 2);
+    let fan = setup(18);
+    AssertEq(advance(fan, 5), 0);
+    AssertEq(advance(fan, 3), 3);
+    AssertEq(fan.marks.Len(), 3);
+}
+
+@test
+fn new_volley_relaunches_from_current_owner() {
+    let v = setup(21);
+    AssertEq(advance(v, 20), 1);
+    v.px = 96.0;
+    AssertEq(advance(v, 1), 0);
+    Assert(v.vx < 0.0 && v.x > 80.0);
+    AssertEq(advance(v, 39), 2);
+}
+
+@test
+fn pincer_flanks_while_wheel_hits_across_the_path() {
+    let p = setup(22);
+    p.foes.Push(fx.foe(2, 80.0, 76.0, 100));
+    AssertEq(advance(p, 1), 1);
+    AssertEq(p.foes.Get(1).dmg, 1);
+    AssertEq(advance(p, 5), 1);
+    let w = setup(23);
+    w.foes.Clear();
+    w.foes.Push(fx.foe(2, 70.0, 72.0, 100));
+    AssertEq(advance(w, 1), 1);
+    AssertEq(advance(w, 5), 0);
+    AssertEq(advance(w, 2), 1);
+}
+
+@test
+fn sling_pulls_back_and_portal_reverses_on_far_side() {
+    let s = setup(24);
+    AssertEq(advance(s, 6), 0);
+    let x = s.x;
+    Assert(x < s.ox);
+    AssertEq(advance(s, 6), 0);
+    AssertEq(s.x, x);
+    AssertEq(advance(s, 5), 3);
+    let p = setup(25);
+    AssertEq(advance(p, 4), 0);
+    Assert(p.x < p.tx);
+    advance(p, 1);
+    Assert(p.x > p.tx && p.vx < 0.0);
+    AssertEq(advance(p, 5), 2);
+}

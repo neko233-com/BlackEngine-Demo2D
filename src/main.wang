@@ -5,6 +5,8 @@
 
 import fs;
 import "anime.wang" as anime;
+import "arsenal.wang" as arsenal;
+import "spell.wang" as fx;
 
 @version("1")
 
@@ -18,6 +20,7 @@ let ARENA_H: int64 = 144;
 let DT: float64 = 1.0 / 60.0;
 let MOVE_SPEED: float64 = 46.0;
 let MAX_ENEMIES: int64 = 40;
+let MAX_FLASHES: int64 = 96;
 let TOTAL_FRAMES: int64 = 1200;
 let DEFAULT_SEED: int64 = 20261211;
 let MIX_PRIME: int64 = 2147483647;
@@ -36,6 +39,8 @@ pub class Enemy {
     hp: int64;
     hp_max: int64;
     cd: int64;
+    flash: int64;
+    uid: int64;
 }
 
 pub class Bullet {
@@ -53,6 +58,7 @@ pub class Gem {
 }
 
 pub class GameState {
+    charm: arsenal.Charm;
     x: float64;
     y: float64;
     facing: int64;
@@ -77,6 +83,7 @@ pub class GameState {
     lifesteal: int64;
     speed_lvl: int64;
     enemies: List<Enemy>;
+    flashes: List<Enemy>; // defeated enemies only; never target or collide
     bullets: List<Bullet>;
     gems: List<Gem>;
     choices: List<int64>;
@@ -151,11 +158,13 @@ pub fn InputNone() -> InputState {
 
 pub fn NewStateSeed(seed: int64) -> GameState {
     let none: List<Enemy> = List.New();
+    let flashes: List<Enemy> = List.New();
     let shots: List<Bullet> = List.New();
     let drops: List<Gem> = List.New();
     let opts: List<int64> = List.New();
     let taken: List<int64> = List.New();
     return new GameState {
+        charm: arsenal.empty(),
         x: 8.0 * (TILE as float64),
         y: 8.0 * (TILE as float64),
         facing: 1,
@@ -180,6 +189,7 @@ pub fn NewStateSeed(seed: int64) -> GameState {
         lifesteal: 0,
         speed_lvl: 0,
         enemies: none,
+        flashes: flashes,
         bullets: shots,
         gems: drops,
         choices: opts,
@@ -191,16 +201,28 @@ pub fn NewState() -> GameState {
     return NewStateSeed(DEFAULT_SEED);
 }
 
-fn copy_state(prev: GameState) -> GameState {
-    var es: List<Enemy> = List.New();
-    var i: int64 = 0;
-    while i < prev.enemies.Len() {
-        let e = prev.enemies.Get(i as int32);
-        es.Push(new Enemy { x: e.x, y: e.y, kind: e.kind, hp: e.hp, hp_max: e.hp_max, cd: e.cd });
+// Age only on play steps, before processing new hits. A pause or menu
+// selection still needs a deep copy, but must retain the exact same pose.
+fn copy_enemies(items: List<Enemy>, advance: bool, ghosts: bool) -> List<Enemy> {
+    let es: List<Enemy> = List.New();
+    var i: int32 = 0;
+    while (i < items.Len()) {
+        let e = items.Get(i);
+        var flash = e.flash;
+        if (advance && flash > 0) { flash -= 1; }
+        if (!ghosts || flash > 0) {
+            es.Push(new Enemy { x: e.x, y: e.y, kind: e.kind, hp: e.hp, hp_max: e.hp_max, cd: e.cd, flash: flash, uid: e.uid });
+        }
         i += 1;
     }
+    return es;
+}
+
+fn copy_state(prev: GameState, advance: bool) -> GameState {
+    let es = copy_enemies(prev.enemies, advance, false);
+    let flashes = copy_enemies(prev.flashes, advance, true);
     var bs: List<Bullet> = List.New();
-    i = 0;
+    var i: int64 = 0;
     while i < prev.bullets.Len() {
         let b = prev.bullets.Get(i as int32);
         bs.Push(new Bullet { x: b.x, y: b.y, vx: b.vx, vy: b.vy, life: b.life });
@@ -221,6 +243,7 @@ fn copy_state(prev: GameState) -> GameState {
     while i < prev.picks.Len() { taken.Push(prev.picks.Get(i as int32)); i += 1; }
 
     return new GameState {
+        charm: arsenal.snapshot(prev.charm, advance),
         x: prev.x, y: prev.y, facing: prev.facing,
         hp: prev.hp, max_hp: prev.max_hp,
         shield: prev.shield, max_shield: prev.max_shield,
@@ -230,7 +253,7 @@ fn copy_state(prev: GameState) -> GameState {
         seed: prev.seed, fire_cd: prev.fire_cd, spawn_cd: prev.spawn_cd,
         hurt_cd: prev.hurt_cd, orbs: prev.orbs, shot_count: prev.shot_count,
         lifesteal: prev.lifesteal, speed_lvl: prev.speed_lvl,
-        enemies: es, bullets: bs, gems: gs, choices: opts, picks: taken,
+        enemies: es, flashes: flashes, bullets: bs, gems: gs, choices: opts, picks: taken,
     };
 }
 
@@ -245,10 +268,18 @@ fn dir_to(dx: float64, dy: float64) -> float64 {
     return 100.0 / m;
 }
 
-fn damage_enemy(s: GameState, ei: int64, dmg: int64) {
+fn damage_enemy(s: GameState, ei: int64, dmg: int64, hits: List<float64>) {
     let e = s.enemies.Get(ei as int32);
+    if (e.hp <= 0 || dmg <= 0) { return; }
+    hits.Push(e.x);
+    hits.Push(e.y);
+    hits.Push(dmg as float64);
     e.hp = e.hp - dmg;
+    e.flash = 6;
     if e.hp <= 0 {
+        // This step owns e. The live list drops it after combat resolution.
+        if (s.flashes.Len() >= MAX_FLASHES) { s.flashes.Remove(0 as int32); }
+        s.flashes.Push(e);
         s.kills = s.kills + 1;
         s.score = s.score + 10;
         s.seed = rand_next(s.seed);
@@ -259,9 +290,144 @@ fn damage_enemy(s: GameState, ei: int64, dmg: int64) {
     }
 }
 
+// The closest live target wins; equal distances retain spawn order.
+fn closest(s: GameState, x: float64, y: float64, limit: float64, skip: List<bool>) -> int64 {
+    var result: int64 = -1;
+    var best = limit;
+    var i: int32 = 0;
+    while (i < s.enemies.Len()) {
+        let e = s.enemies.Get(i);
+        if (e.hp > 0 && !skip.Get(i)) {
+            let d = dist2(x, y, e.x, e.y);
+            if (d <= best && (d < best || result == -1)) {
+                best = d;
+                result = i as int64;
+            }
+        }
+        i += 1;
+    }
+    return result;
+}
+
+fn cast(s: GameState, hits: List<float64>) {
+    let a = s.charm;
+    let visited: List<bool> = List.New();
+    while (visited.Len() < s.enemies.Len()) { visited.Push(false); }
+    var range = 64.0;
+    if (a.id == 9) { range = 20.0 + 5.0 * (arsenal.rank(a) as float64); }
+    var pick = closest(s, s.x, s.y, range * range, visited);
+    if (pick < 0) { return; }
+    let first = s.enemies.Get(pick as int32);
+    let dx = first.x - s.x;
+    let dy = first.y - s.y;
+    let scale = dir_to(dx, dy) * 0.035;
+    arsenal.start(a, s.x, s.y, dx * scale, dy * scale);
+    if (a.id != 7) { return; }
+    var left = 2 + arsenal.rank(a);
+    while (pick >= 0 && left > 0) {
+        let e = s.enemies.Get(pick as int32);
+        arsenal.link(a, e.x, e.y);
+        damage_enemy(s, pick, 1, hits);
+        visited.Set(pick as int32, true);
+        left -= 1;
+        if (left > 0) { pick = closest(s, e.x, e.y, 42.0 * 42.0, visited); }
+    }
+}
+
+// The cast sees live targets in spawn order and never retains Enemy references.
+fn bounded(v: float64, edge: float64) -> float64 {
+    if (v < 8.0) { return 8.0; }
+    if (v > edge - 8.0) { return edge - 8.0; }
+    return v;
+}
+
+fn field_step(s: GameState, hits: List<float64>) {
+    let a = s.charm;
+    if (a.waitTicks > 0) { a.waitTicks -= 1; }
+    if (a.waitTicks == 0) {
+        let skip: List<bool> = List.New();
+        while (skip.Len() < s.enemies.Len()) { skip.Push(false); }
+        let pick = closest(s, s.x, s.y, 4096.0, skip);
+        if (pick < 0) { return; }
+        let target = s.enemies.Get(pick as int32);
+        a.field = fx.begin(a.id, arsenal.rank(a), s.x, s.y, target.x, target.y);
+        a.waitTicks = arsenal.interval(a);
+    } else {
+        if (a.field.age == 0 || a.field.age >= 60) {
+            a.field.age = 0;
+            return;
+        }
+        a.field.age += 1;
+    }
+    let f = a.field;
+    f.px = s.x;
+    f.py = s.y;
+    var i: int32 = 0;
+    while (i < s.enemies.Len()) {
+        let e = s.enemies.Get(i);
+        if (e.hp > 0) { f.foes.Push(fx.foe(e.uid, e.x, e.y, e.hp)); }
+        i += 1;
+    }
+    arsenal.advance(f);
+    i = 0;
+    var j: int32 = 0;
+    while (i < s.enemies.Len()) {
+        let e = s.enemies.Get(i);
+        if (e.hp > 0) {
+            let target = f.foes.Get(j);
+            if (target.x != e.x) { e.x = bounded(target.x, ARENA_W as float64); }
+            if (target.y != e.y) { e.y = bounded(target.y, ARENA_H as float64); }
+            if (target.dmg > 0) { damage_enemy(s, i as int64, target.dmg, hits); }
+            j += 1;
+        }
+        i += 1;
+    }
+    f.foes.Clear();
+}
+
+fn charm_step(s: GameState, hits: List<float64>) {
+    let a = s.charm;
+    if (a.id == 0) { return; }
+    if (a.id >= 10) { field_step(s, hits); return; }
+    if (a.age > 0) { a.age += 1; }
+    if (a.waitTicks > 0) { a.waitTicks -= 1; }
+    if (a.waitTicks == 0 && s.enemies.Len() > 0) { cast(s, hits); }
+    if (a.age == 0) { return; }
+    if (a.id == 7) {
+        if (a.age > 10) { a.points.Clear(); a.age = 0; }
+        return;
+    }
+    var radius = 6.0;
+    var power = arsenal.rank(a);
+    if (a.id == 8) {
+        arsenal.echo(a, s.x, s.y);
+        if (a.age == 0 || a.struck) { return; }
+    } else {
+        arsenal.bloom(a, s.x, s.y);
+        if (a.age != 18) { return; }
+        radius = 20.0 + 5.0 * (power as float64);
+        power += 1;
+    }
+    var i: int64 = 0;
+    while (i < s.enemies.Len()) {
+        let e = s.enemies.Get(i as int32);
+        if (e.hp > 0 && dist2(a.x, a.y, e.x, e.y) <= radius * radius) {
+            damage_enemy(s, i, power, hits);
+            if (a.id == 8) { a.struck = true; return; }
+        }
+        i += 1;
+    }
+}
+
 // One pure simulation step: (state, input, dt) -> new state. prev untouched.
 pub fn Step(prev: GameState, inp: InputState, dt: float64) -> GameState {
-    var s = copy_state(prev);
+    let hits: List<float64> = List.New();
+    return StepWithHits(prev, inp, dt, hits);
+}
+
+pub fn StepWithHits(prev: GameState, inp: InputState, dt: float64, hits: List<float64>) -> GameState {
+    hits.Clear();
+    var s = copy_state(prev, prev.status == "play");
     if s.status != "play" { return s; }
 
     s.time = s.time + dt;
@@ -318,7 +484,8 @@ pub fn Step(prev: GameState, inp: InputState, dt: float64) -> GameState {
             var eh: int64 = 2;
             if kind == 1 { eh = 4; }
             if kind == 2 { eh = 1; }
-            s.enemies.Push(new Enemy { x: ex, y: ey, kind: kind, hp: eh, hp_max: eh, cd: 0 });
+            // At most three spawns per step. Identity needs no extra RNG draw.
+            s.enemies.Push(new Enemy { x: ex, y: ey, kind: kind, hp: eh, hp_max: eh, cd: 0, flash: 0, uid: s.frames * 3 + n + 1 });
             n += 1;
         }
         var interval: int64 = 70 - s.level * 5;
@@ -394,8 +561,8 @@ pub fn Step(prev: GameState, inp: InputState, dt: float64) -> GameState {
         ei = 0;
         while ei < s.enemies.Len() && !hit {
             let e = s.enemies.Get(ei as int32);
-            if dist2(b.x, b.y, e.x, e.y) < 30.0 {
-                damage_enemy(s, ei, 1);
+            if e.hp > 0 && dist2(b.x, b.y, e.x, e.y) < 30.0 {
+                damage_enemy(s, ei, 1, hits);
                 hit = true;
             }
             ei += 1;
@@ -421,7 +588,7 @@ pub fn Step(prev: GameState, inp: InputState, dt: float64) -> GameState {
             while ei < s.enemies.Len() {
                 let e = s.enemies.Get(ei as int32);
                 if e.cd == 0 && dist2(ox, oy, e.x, e.y) < 49.0 {
-                    damage_enemy(s, ei, 1);
+                    damage_enemy(s, ei, 1, hits);
                     e.cd = 12;
                 }
                 ei += 1;
@@ -430,6 +597,7 @@ pub fn Step(prev: GameState, inp: InputState, dt: float64) -> GameState {
         }
     }
 
+    charm_step(s, hits);
     // Drop dead enemies.
     var ne: List<Enemy> = List.New();
     ei = 0;
@@ -480,14 +648,12 @@ pub fn Step(prev: GameState, inp: InputState, dt: float64) -> GameState {
         s.seed = rand_next(s.seed);
         var b = s.seed % 6 + 1;
         if b == a { b = b % 6 + 1; }
+        // Retain the third draw so later waves keep the same seed cadence.
         s.seed = rand_next(s.seed);
-        var c = s.seed % 6 + 1;
-        if c == a || c == b { c = (b + 1) % 6 + 1; }
-        if c == a || c == b { c = (c + 1) % 6 + 1; }
-        s.choices = List.New();
-        s.choices.Push(a);
-        s.choices.Push(b);
-        s.choices.Push(c);
+        s.charm.supportA = a;
+        s.charm.supportB = b;
+        if (PageCount(s) == 18) { show_page(s, 17); }
+        else { show_page(s, 0); }
     }
 
     if s.hp <= 0 {
@@ -497,9 +663,40 @@ pub fn Step(prev: GameState, inp: InputState, dt: float64) -> GameState {
     return s;
 }
 
+pub fn PageCount(s: GameState) -> int64 {
+    if (s.level % 2 == 1 && s.charm.id != 0) { return 18; }
+    return 17;
+}
+
+fn show_page(s: GameState, page: int64) {
+    s.charm.page = page;
+    s.choices.Clear();
+    if (page == 17) {
+        s.choices.Push(s.charm.id);
+        s.choices.Push(s.charm.supportA);
+        s.choices.Push(s.charm.supportB);
+        return;
+    }
+    let first = 7 + page * 3;
+    s.choices.Push(first);
+    s.choices.Push(first + 1);
+    if (page == 16) { s.choices.Push(6); }
+    else { s.choices.Push(first + 2); }
+}
+
+// Browsing is not a simulation tick, an XP spend or an RNG draw.
+pub fn PageUpgrade(prev: GameState, direction: int64) -> GameState {
+    let s = copy_state(prev, false);
+    if (s.status == "upgrade" && (direction == 1 || direction == -1)) {
+        let n = PageCount(s);
+        show_page(s, (s.charm.page + n + direction) % n);
+    }
+    return s;
+}
+
 // Three-choose-one upgrade: explicit id + if chain. Pure.
 pub fn ChooseUpgrade(prev: GameState, id: int64) -> GameState {
-    var s = copy_state(prev);
+    var s = copy_state(prev, false);
     if s.status != "upgrade" { return s; }
     var found: bool = false;
     var i: int64 = 0;
@@ -508,7 +705,13 @@ pub fn ChooseUpgrade(prev: GameState, id: int64) -> GameState {
         i += 1;
     }
     if !found { return s; }
-    if id == 1 { s.orbs = s.orbs + 1; }
+    if (id >= 7 && id <= 56) {
+        if (s.charm.ranks.Get((id - 7) as int32) == 3) {
+            s.shield = s.max_shield;
+        }
+        arsenal.equip(s.charm, id);
+    }
+    else if id == 1 { s.orbs = s.orbs + 1; }
     else if id == 2 { s.shot_count = s.shot_count + 1; }
     else if id == 3 { s.lifesteal = s.lifesteal + 1; }
     else if id == 4 { s.speed_lvl = s.speed_lvl + 1; }
@@ -585,7 +788,13 @@ pub fn ToScene(s: GameState) -> anime.AnimeScene {
     var i: int64 = 0;
     while i < s.enemies.Len() {
         let e = s.enemies.Get(i as int32);
-        es.Push(new anime.AnimeEnemy { x: e.x, y: e.y, kind: e.kind });
+        es.Push(new anime.AnimeEnemy { x: e.x, y: e.y, kind: e.kind, flash: e.flash, defeated: false });
+        i += 1;
+    }
+    i = 0;
+    while (i < s.flashes.Len()) {
+        let e = s.flashes.Get(i as int32);
+        es.Push(new anime.AnimeEnemy { x: e.x, y: e.y, kind: e.kind, flash: e.flash, defeated: true });
         i += 1;
     }
     var bs: List<anime.AnimeBullet> = List.New();
@@ -594,6 +803,11 @@ pub fn ToScene(s: GameState) -> anime.AnimeScene {
         let b = s.bullets.Get(i as int32);
         bs.Push(new anime.AnimeBullet { x: b.x, y: b.y });
         i += 1;
+    }
+    i = 0;
+    while (i < s.charm.points.Len()) {
+        bs.Push(new anime.AnimeBullet { x: s.charm.points.Get(i as int32), y: s.charm.points.Get((i + 1) as int32) });
+        i += 2;
     }
     var gs: List<anime.AnimeGem> = List.New();
     i = 0;
@@ -650,8 +864,9 @@ fn save_png(f: anime.AnimeFrame, path: string) {
 
 pub fn PngHeaderOk(path: string) -> bool {
     let hex = fs.read_bytes(path);
-    if hex.Len() < 16 { return false; }
-    return hex.Substr(0 as int32, 16) == "89504e470d0a1a0a";
+    // Signature plus the mandatory 13-byte IHDR (chunk names are case-sensitive).
+    if (hex.Len() < 32) { return false; }
+    return hex.Substr(0, 32) == "89504e470d0a1a0a0000000d49484452";
 }
 
 // ---------------------------------------------------------------------------

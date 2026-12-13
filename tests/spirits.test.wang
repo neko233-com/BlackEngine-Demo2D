@@ -1,0 +1,223 @@
+import "../src/spell.wang" as fx;
+import "../src/spirits.wang" as spirits;
+@version("1")
+
+fn field(id: int64) -> fx.Field {
+    let f = fx.begin(id, 1, 64.0, 64.0, 80.0, 64.0);
+    f.foes.Push(fx.foe(31, 80.0, 64.0, 9));
+    spirits.step(f);
+    return f;
+}
+
+fn advance(f: fx.Field, ticks: int64) {
+    var t: int64 = 0;
+    while (t < ticks) {
+        Assert(f.age > 0);
+        f.age += 1;
+        f.dots.Clear();
+        var i: int32 = 0;
+        while (i < f.foes.Len()) {
+            f.foes.Get(i).dmg = 0;
+            i += 1;
+        }
+        spirits.step(f);
+        t += 1;
+    }
+}
+
+@test
+fn pup_must_return_to_rearm() {
+    let f = field(42);
+    advance(f, 5);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    f.px = 48.0;
+    advance(f, 1);
+    Assert(f.x < 79.0 && f.mode == 1);
+    AssertEq(f.foes.Get(0).dmg, 0);
+    advance(f, 10);
+    AssertEq(f.mode, 0);
+}
+
+@test
+fn moth_stays_until_host_removed() {
+    let f = field(43);
+    f.foes.Push(fx.foe(42, 65.0, 64.0, 9));
+    f.foes.Get(0).x = 87.0;
+    advance(f, 14);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    AssertEq(f.foes.Get(1).dmg, 0);
+    f.foes.Remove(0 as int32);
+    advance(f, 15);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    AssertEq(f.x, 65.0);
+}
+
+@test
+fn kite_hits_once_per_wing_and_crosses_owner() {
+    let f = field(44);
+    f.foes.Push(fx.foe(42, 48.0, 64.0, 9));
+    advance(f, 6);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    advance(f, 2);
+    AssertEq(f.foes.Get(0).dmg, 0);
+    advance(f, 14);
+    AssertEq(f.foes.Get(1).dmg, 1);
+}
+
+@test
+fn shade_replays_old_position() {
+    let f = field(45);
+    f.px = 120.0;
+    f.foes.Push(fx.foe(42, 123.0, 64.0, 9));
+    advance(f, 12);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    AssertEq(f.foes.Get(1).dmg, 0);
+    advance(f, 12);
+    AssertEq(f.foes.Get(1).dmg, 1);
+}
+
+@test
+fn root_requires_unbroken_stillness() {
+    let f = field(46);
+    advance(f, 18);
+    f.px += 0.5;
+    advance(f, 1);
+    AssertEq(f.timer, 0);
+    advance(f, 19);
+    AssertEq(f.foes.Get(0).dmg, 0);
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 2);
+}
+
+@test
+fn drum_counts_distance_not_ticks() {
+    let f = field(47);
+    f.px += 6.0;
+    advance(f, 10);
+    AssertEq(f.foes.Get(0).dmg, 0);
+    f.px -= 4.0;
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 1);
+}
+
+fn run_right(f: fx.Field) {
+    var i: int64 = 0;
+    while (i < 6) {
+        f.px += 0.75;
+        advance(f, 1);
+        AssertEq(f.foes.Get(0).dmg, 0);
+        i += 1;
+    }
+}
+
+@test
+fn turn_hits_old_heading_not_new_heading() {
+    let f = field(48);
+    f.foes.Push(fx.foe(42, 68.5, 81.0, 9));
+    run_right(f);
+    f.py += 0.75;
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 2);
+    AssertEq(f.foes.Get(1).dmg, 0);
+}
+
+@test
+fn brake_releases_only_on_first_stopped_tick() {
+    let f = field(49);
+    run_right(f);
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 0);
+}
+
+@test
+fn rend_rewards_followup_damage() {
+    let f = field(50);
+    f.foes.Get(0).hp = 8;
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 3);
+    let other = field(50);
+    advance(other, 29);
+    AssertEq(other.foes.Get(0).dmg, 1);
+}
+
+@test
+fn twin_strikes_reflected_location() {
+    let f = field(51);
+    f.foes.Push(fx.foe(42, 48.0, 64.0, 9));
+    f.foes.Push(fx.foe(43, 81.0, 64.0, 9));
+    advance(f, 18);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    AssertEq(f.foes.Get(1).dmg, 2);
+    AssertEq(f.foes.Get(2).dmg, 0);
+}
+
+@test
+fn hex_early_trigger_enlarges_area() {
+    let f = field(52);
+    f.foes.Push(fx.foe(42, 96.0, 64.0, 9));
+    f.px -= 8.0;
+    advance(f, 1);
+    AssertEq(f.foes.Get(1).dmg, 2);
+    let other = field(52);
+    other.foes.Push(fx.foe(42, 96.0, 64.0, 9));
+    advance(other, 35);
+    AssertEq(other.foes.Get(0).dmg, 2);
+    AssertEq(other.foes.Get(1).dmg, 0);
+}
+
+@test
+fn bond_breaks_on_removal_not_list_replacement() {
+    let f = fx.begin(53, 1, 64.0, 64.0, 80.0, 64.0);
+    f.foes.Push(fx.foe(31, 80.0, 64.0, 9));
+    f.foes.Push(fx.foe(42, 92.0, 64.0, 9));
+    f.foes.Push(fx.foe(43, 99.0, 64.0, 9));
+    spirits.step(f);
+    advance(f, 14);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    AssertEq(f.foes.Get(1).dmg, 1);
+    f.foes.Remove(0 as int32);
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 2);
+    AssertEq(f.foes.Get(1).dmg, 0);
+    AssertEq(f.age, 0);
+}
+
+@test
+fn lone_skips_nearby_pairs() {
+    let f = field(54);
+    f.foes.Push(fx.foe(42, 81.0, 64.0, 9));
+    f.foes.Push(fx.foe(43, 30.0, 64.0, 9));
+    advance(f, 12);
+    AssertEq(f.foes.Get(0).dmg, 0);
+    AssertEq(f.foes.Get(1).dmg, 0);
+    AssertEq(f.foes.Get(2).dmg, 2);
+}
+
+@test
+fn pack_requires_flanking_pair() {
+    let f = field(55);
+    f.foes.Push(fx.foe(42, 80.0, 65.0, 9));
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 0);
+    f.foes.Get(1).x = 48.0;
+    advance(f, 1);
+    AssertEq(f.foes.Get(0).dmg, 3);
+    AssertEq(f.foes.Get(1).dmg, 3);
+}
+
+@test
+fn claw_range_break_restarts_combo() {
+    let f = field(56);
+    advance(f, 11);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    f.px -= 12.0;
+    advance(f, 1);
+    f.px += 12.0;
+    advance(f, 6);
+    AssertEq(f.foes.Get(0).dmg, 1);
+    advance(f, 12);
+    AssertEq(f.foes.Get(0).dmg, 3);
+    AssertEq(f.age, 0);
+}

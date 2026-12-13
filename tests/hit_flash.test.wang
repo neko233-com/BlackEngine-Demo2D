@@ -1,0 +1,153 @@
+import "../src/main.wang" as demo;
+import "../src/anime.wang" as anime;
+import fs;
+@version("1")
+
+let DT: float64 = 1.0 / 60.0;
+
+fn target(s: demo.GameState, x: float64, hp: int64, uid: int64) {
+    s.enemies.Push(new demo.Enemy { x: x, y: 64.0, kind: 0, hp: hp, hp_max: hp, cd: 0, flash: 0, uid: uid });
+}
+
+fn shoot(s: demo.GameState, x: float64) {
+    s.bullets.Push(new demo.Bullet { x: x, y: 64.0, vx: 0.0, vy: 0.0, life: 2 });
+}
+
+fn combat() -> demo.GameState {
+    let s = demo.NewState();
+    target(s, 96.0, 3, 10);
+    target(s, 112.0, 1, 11);
+    shoot(s, 96.0);
+    shoot(s, 112.0);
+    return s;
+}
+
+@test
+fn surviving_and_lethal_hits_expire_without_replaying() {
+    let before = combat();
+    let hits: List<float64> = List.New();
+    var s = demo.StepWithHits(before, demo.InputNone(), DT, hits);
+    Assert(before.enemies.Get(0).flash == 0 && before.flashes.Len() == 0);
+    Assert(s.enemies.Len() == 1 && s.enemies.Get(0).hp == 2 && s.flashes.Len() == 1);
+    Assert(hits.Len() == 6 && hits.Get(2) == 1.0 && hits.Get(5) == 1.0);
+    let dead = s.flashes.Get(0);
+    Assert(dead.x == hits.Get(3) && dead.y == hits.Get(4) && dead.uid == 11);
+    let seed = s.seed;
+    var left: int64 = 6;
+    while (left > 0) {
+        AssertEq(s.enemies.Get(0).flash, left);
+        AssertEq(s.flashes.Get(0).flash, left);
+        Assert(s.flashes.Get(0).x == dead.x && s.flashes.Get(0).y == dead.y);
+        s = demo.StepWithHits(s, demo.InputNone(), DT, hits);
+        AssertEq(hits.Len(), 0);
+        left -= 1;
+    }
+    Assert(dead.flash == 6 && s.flashes.Len() == 0 && s.enemies.Get(0).flash == 0);
+    Assert(s.enemies.Get(0).uid == 10 && s.kills == 1 && s.score == 10 && s.seed == seed);
+}
+
+@test
+fn refresh_pause_copy_and_restart() {
+    let a = demo.Step(combat(), demo.InputNone(), DT);
+    let b = demo.Step(a, demo.InputNone(), DT);
+    Assert(b.enemies.Get(0).flash == 5 && a.enemies.Get(0).flash == 6);
+    shoot(b, 96.0);
+    b.xp = b.xp_next;
+    let menu = demo.Step(b, demo.InputNone(), DT);
+    Assert(menu.status == "upgrade" && menu.enemies.Get(0).flash == 6);
+    let paused = demo.Step(menu, demo.InputNone(), DT);
+    let resume = demo.ChooseUpgrade(paused, 7);
+    Assert(resume.enemies.Get(0).flash == 6 && resume.flashes.Get(0).flash == 4);
+    resume.flashes.Get(0).flash = 0;
+    Assert(paused.flashes.Get(0).flash == 4 && menu.flashes.Get(0).flash == 4);
+    paused.status = "dead";
+    AssertEq(demo.Step(paused, demo.InputNone(), DT).flashes.Get(0).flash, 4);
+    let fresh = demo.Restart(menu.seed);
+    Assert(fresh.enemies.Len() == 0 && fresh.flashes.Len() == 0);
+}
+
+@test
+fn orbit_hit_evicts_oldest_visual_only() {
+    let s = demo.NewState();
+    target(s, 78.0, 1, 97);
+    var i: int64 = 1;
+    while (i <= 96) {
+        s.flashes.Push(new demo.Enemy { x: 64.0, y: 64.0, kind: 0, hp: 0, hp_max: 1, cd: 0, flash: 3, uid: i });
+        i += 1;
+    }
+    let hits: List<float64> = List.New();
+    let next = demo.StepWithHits(s, demo.InputNone(), DT, hits);
+    Assert(next.enemies.Len() == 0 && next.kills == 1 && hits.Len() == 3);
+    Assert(next.hp == s.hp && next.shield == s.shield && next.flashes.Len() == 96);
+    Assert(next.flashes.Get(0).uid == 2 && next.flashes.Get(0).flash == 2);
+    Assert(next.flashes.Get(95).uid == 97 && next.flashes.Get(95).flash == 6);
+    AssertEq(s.flashes.Get(0).uid, 1);
+}
+
+@test
+fn wave_ids_are_unique_and_replay_stable() {
+    let s = demo.NewState();
+    s.level = 4;
+    s.spawn_cd = 1;
+    let a = demo.Step(s, demo.InputNone(), DT);
+    let b = demo.Step(s, demo.InputNone(), DT);
+    AssertEq(a.enemies.Len(), 3);
+    var last: int64 = 0;
+    var i: int32 = 0;
+    while (i < 3) {
+        let e = a.enemies.Get(i);
+        Assert(e.uid > last && e.uid == b.enemies.Get(i).uid && e.flash == 0);
+        last = e.uid;
+        i += 1;
+    }
+    a.spawn_cd = 1;
+    let c = demo.Step(a, demo.InputNone(), DT);
+    Assert(c.enemies.Get(3).uid > last && c.enemies.Get(2).uid == last);
+}
+
+fn white(f: anime.AnimeFrame, x: int64, y: int64) -> bool {
+    let pixel = (y * f.w + x) * 3;
+    return f.rgb.Get(pixel as int32) == 255 && f.rgb.Get((pixel + 1) as int32) == 255 && f.rgb.Get((pixel + 2) as int32) == 255;
+}
+
+@test
+fn white_head_and_body_but_not_the_corners() {
+    let s = demo.Step(combat(), demo.InputNone(), DT);
+    let scene = demo.ToScene(s);
+    Assert(!scene.enemies.Get(0).defeated && scene.enemies.Get(1).defeated);
+    let frame = anime.AnimeRenderScene(scene, demo.PaletteHot());
+    var i: int32 = 0;
+    while (i < 2) {
+        let e = scene.enemies.Get(i);
+        let x = (e.x as int64) - scene.cam_x;
+        let y = (e.y as int64) - scene.cam_y;
+        Assert(white(frame, x, y - 1) && white(frame, x, y + 4));
+        Assert(!white(frame, x - 4, y - 5) && !white(frame, x + 4, y + 4));
+        i += 1;
+    }
+    Assert(s.enemies.Get(0).flash == 6 && s.flashes.Get(0).flash == 6);
+    let png = anime.AnimePngEncode(frame);
+    // This small fixture fits one stored block. Offset 48 is row 0's
+    // filter byte. Check the actual RGB payload, not just the PNG magic.
+    let ghost = scene.enemies.Get(1);
+    let gx = (ghost.x as int64) - scene.cam_x;
+    let gy = (ghost.y as int64) - scene.cam_y - 1;
+    let whiteAt = 49 + gy * (frame.w * 3 + 1) + gx * 3;
+    var ch: int32 = 0;
+    while (ch < 3) {
+        AssertEq(png.Get(49 + ch), frame.rgb.Get(ch));
+        AssertEq(png.Get((whiteAt as int32) + ch), 255);
+        ch += 1;
+    }
+    let digits = "0123456789abcdef";
+    var hex = "";
+    var offset: int32 = 0;
+    while (offset < png.Len()) {
+        let b = png.Get(offset) as int32;
+        hex += digits.Substr((b / 16) as int32, 1) + digits.Substr((b % 16) as int32, 1);
+        offset += 1;
+    }
+    fs.mkdir_all("build/shots");
+    fs.write_bytes("build/shots/demo2d-hit.png", hex);
+    Assert(demo.PngHeaderOk("build/shots/demo2d-hit.png"));
+}

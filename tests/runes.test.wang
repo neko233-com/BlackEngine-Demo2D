@@ -1,0 +1,141 @@
+import "../src/runes.wang" as runes;
+import "../src/spell.wang" as fx;
+@version("1")
+
+fn field(id: int64) -> fx.Field {
+    let f = fx.begin(id, 1, 80.0, 64.0, 96.0, 64.0);
+    f.foes.Push(fx.foe(7, 96.0, 64.0, 99));
+    return f;
+}
+
+// Run through the requested tick; return accumulated damage to first foe.
+fn advance(f: fx.Field, first: int64, last: int64) -> int64 {
+    var t = first;
+    var sum: int64 = 0;
+    while (t <= last) {
+        f.age = t;
+        f.dots.Clear();
+        var i: int32 = 0;
+        while (i < f.foes.Len()) {
+            let e = f.foes.Get(i);
+            e.dmg = 0;
+            i += 1;
+        }
+        runes.step(f);
+        sum += f.foes.Get(0).dmg;
+        if (f.age == 0) { return sum; }
+        t += 1;
+    }
+    return sum;
+}
+
+@test
+fn rune_damage_per_full_cast() {
+    let expected = [3, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 3, 2, 3, 2];
+    var i: int32 = 0;
+    while (i < 16) {
+        let f = field(26 + (i as int64));
+        AssertEq(advance(f, 1, 60), expected.Get(i));
+        AssertEq(f.age, 0);
+        i += 1;
+    }
+}
+
+@test
+fn trap_waits_for_entry_and_choir_rewards_groups() {
+    let f = field(26);
+    f.foes.Get(0).x = 112.0;
+    AssertEq(advance(f, 1, 18), 0);
+    f.foes.Push(fx.foe(9, 97.0, 64.0, 10));
+    AssertEq(advance(f, 19, 19), 3);
+    AssertEq(f.foes.Get(1).dmg, 3);
+    let g = field(41);
+    g.foes.Push(fx.foe(8, 95.0, 62.0, 10));
+    AssertEq(advance(g, 1, 1), 0);
+    g.foes.Push(fx.foe(9, 97.0, 64.0, 10));
+    AssertEq(advance(g, 2, 2), 4);
+}
+
+@test
+fn displacement_is_mechanical() {
+    let w = field(27);
+    w.foes.Get(0).x = 120.0;
+    AssertEq(advance(w, 1, 23), 0);
+    Assert(w.foes.Get(0).x < 100.0);
+    let p = field(28);
+    AssertEq(advance(p, 1, 8), 1);
+    AssertEq(p.foes.Get(0).x, 108.0);
+    let g = field(32);
+    AssertEq(advance(g, 1, 6), 2);
+    AssertEq(g.foes.Get(0).x, 126.0);
+    g.foes.Get(0).x = 96.0;
+    AssertEq(advance(g, 7, 36), 0);
+    let t = field(36);
+    AssertEq(advance(t, 1, 24), 2);
+    AssertEq(t.foes.Get(0).x, 121.0);
+}
+
+@test
+fn staggered_geometry() {
+    let f = field(29);
+    f.foes.Push(fx.foe(9, 106.0, 64.0, 10));
+    AssertEq(advance(f, 1, 12), 2);
+    AssertEq(f.foes.Get(1).dmg, 0);
+    AssertEq(advance(f, 13, 24), 0);
+    AssertEq(f.foes.Get(1).dmg, 2);
+    let c = field(30);
+    c.foes.Get(0).x = 110.0;
+    c.foes.Get(0).y = 78.0;
+    AssertEq(advance(c, 1, 10), 0);
+    AssertEq(advance(c, 11, 20), 1);
+    let b = field(31);
+    b.foes.Get(0).x = 120.0;
+    AssertEq(advance(b, 1, 24), 2);
+    AssertEq(b.foes.Get(0).x, 101.0);
+    let h = field(40);
+    h.foes.Get(0).x = 120.0;
+    h.foes.Get(0).y = 76.0;
+    AssertEq(advance(h, 1, 24), 3);
+    AssertEq(h.foes.Get(0).x, 120.0);
+    AssertEq(h.foes.Get(0).y, 64.0);
+}
+
+@test
+fn freeze_and_rewind_use_identity() {
+    let f = field(33);
+    advance(f, 1, 1);
+    f.foes.Get(0).x = 112.0;
+    advance(f, 2, 2);
+    AssertEq(f.foes.Get(0).x, 96.0);
+    let g = field(39);
+    advance(g, 1, 1);
+    g.foes.Get(0).x = 112.0;
+    advance(g, 2, 29);
+    AssertEq(g.foes.Get(0).x, 112.0);
+    g.foes.Push(fx.foe(9, 97.0, 64.0, 10));
+    AssertEq(advance(g, 30, 30), 4);
+    AssertEq(g.foes.Get(0).x, 96.0);
+    AssertEq(g.foes.Get(1).dmg, 0);
+}
+
+@test
+fn line_and_time_windows() {
+    let c = field(34);
+    c.foes.Get(0).x = 88.0;
+    AssertEq(advance(c, 1, 10), 1);
+    c.py = 88.0;
+    AssertEq(advance(c, 11, 20), 0);
+    let r = field(35);
+    AssertEq(advance(r, 1, 6), 0);
+    AssertEq(advance(r, 7, 7), 2);
+    AssertEq(advance(r, 8, 32), 0);
+    let d = field(37);
+    d.foes.Get(0).x = 80.0;
+    d.foes.Get(0).y = 80.0;
+    AssertEq(advance(d, 1, 11), 0);
+    AssertEq(advance(d, 12, 12), 2);
+    let a = field(38);
+    a.foes.Get(0).y = 52.0;
+    AssertEq(advance(a, 1, 9), 1);
+    AssertEq(advance(a, 10, 27), 0);
+}

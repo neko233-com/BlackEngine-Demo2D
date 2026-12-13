@@ -1,0 +1,156 @@
+import "../src/main.wang" as demo;
+@version("1")
+
+let DT: float64 = 1.0 / 60.0;
+
+fn draft() -> demo.GameState {
+    let s = demo.NewState();
+    s.spawn_cd = 1000;
+    s.fire_cd = 1000;
+    s.orbs = 0;
+    s.xp = 2;
+    s.gems.Push(new demo.Gem { x: s.x, y: s.y, kind: 0 });
+    return demo.Step(s, demo.InputNone(), DT);
+}
+
+fn add(s: demo.GameState, x: float64, hp: int64) {
+    s.enemies.Push(new demo.Enemy { x: x, y: 64.0, kind: 0, hp: hp, hp_max: hp, cd: 0, flash: 0, uid: 0 });
+}
+
+@test
+fn gem_pauses_and_draft_cannot_be_bypassed() {
+    let menu = draft();
+    AssertEq(menu.level, 2);
+    AssertEq(menu.status, "upgrade");
+    AssertEq(menu.choices.Get(0), 7);
+    AssertEq(menu.choices.Get(1), 8);
+    AssertEq(menu.choices.Get(2), 9);
+    let locked = demo.ChooseUpgrade(menu, 1);
+    AssertEq(locked.status, "upgrade");
+    AssertEq(demo.Step(locked, demo.InputNone(), DT).frames, menu.frames);
+    let selected = demo.ChooseUpgrade(menu, 7);
+    AssertEq(menu.charm.id, 0);
+    AssertEq(selected.charm.id, 7);
+    AssertEq(selected.charm.ranks.Get(0), 1);
+    AssertEq(demo.Restart(4).charm.id, 0);
+}
+
+@test
+fn upgrades_and_switches_keep_ranks() {
+    var s = demo.ChooseUpgrade(draft(), 8);
+    s.xp = s.xp_next;
+    s = demo.Step(s, demo.InputNone(), DT);
+    AssertEq(s.choices.Get(0), 8);
+    Assert(s.choices.Get(1) != s.choices.Get(2));
+    s = demo.ChooseUpgrade(s, 8);
+    AssertEq(s.charm.ranks.Get(1), 2);
+    s.xp = s.xp_next;
+    s = demo.ChooseUpgrade(demo.Step(s, demo.InputNone(), DT), 9);
+    AssertEq(s.charm.ranks.Get(1), 2);
+    AssertEq(s.charm.ranks.Get(2), 1);
+    AssertEq(s.charm.id, 9);
+    AssertEq(s.charm.points.Len(), 0);
+}
+
+@test
+fn arc_uses_distinct_nearest_neighbours_and_copies_effects() {
+    let s = demo.ChooseUpgrade(draft(), 7);
+    add(s, 89.0, 4);
+    add(s, 154.0, 4);
+    add(s, 123.0, 4);
+    add(s, 155.0, 4);
+    let hits: List<float64> = List.New();
+    let a = demo.StepWithHits(s, demo.InputNone(), DT, hits);
+    AssertEq(hits.Len(), 9);
+    Assert(hits.Get(0) < hits.Get(3) && hits.Get(3) < hits.Get(6));
+    AssertEq(a.enemies.Get(3).hp, 4);
+    Assert(a.enemies.Get(0).flash == 6 && a.enemies.Get(1).flash == 6);
+    Assert(a.enemies.Get(2).flash == 6 && a.enemies.Get(3).flash == 0);
+    AssertEq(a.charm.points.Len(), 12);
+    AssertEq(s.charm.points.Len(), 0);
+    AssertEq(s.enemies.Get(0).hp, 4);
+    let b = demo.StepWithHits(a, demo.InputNone(), DT, hits);
+    AssertEq(hits.Len(), 0);
+    b.charm.points.Clear();
+    AssertEq(a.charm.points.Len(), 12);
+}
+
+@test
+fn arc_respects_gaps_and_does_not_double_score() {
+    let s = demo.ChooseUpgrade(draft(), 7);
+    add(s, 90.0, 1);
+    add(s, 151.0, 1);
+    let a = demo.Step(s, demo.InputNone(), DT);
+    AssertEq(a.kills, 1);
+    AssertEq(a.enemies.Len(), 1);
+    Assert(a.flashes.Len() == 1 && a.flashes.Get(0).flash == 6);
+    AssertEq(a.charm.points.Len(), 4);
+    let t = demo.ChooseUpgrade(draft(), 7);
+    add(t, 78.0, 1);
+    t.orbs = 1;
+    t.bullets.Push(new demo.Bullet { x: 78.0, y: 64.0, vx: 0.0, vy: 0.0, life: 2 });
+    let hits: List<float64> = List.New();
+    let b = demo.StepWithHits(t, demo.InputNone(), DT, hits);
+    AssertEq(b.kills, 1);
+    AssertEq(b.flashes.Len(), 1);
+    AssertEq(b.score - t.score, 10);
+    AssertEq(hits.Len(), 3);
+}
+
+@test
+fn echo_can_hit_once_per_pass_and_retargets_moving_owner() {
+    var s = demo.ChooseUpgrade(draft(), 8);
+    add(s, 102.0, 6);
+    var i: int32 = 0;
+    while (i < 20) {
+        let hp = s.enemies.Get(0).hp;
+        s = demo.Step(s, demo.InputNone(), DT);
+        if (s.enemies.Get(0).hp < hp) { AssertEq(s.enemies.Get(0).flash, 6); }
+        i += 1;
+    }
+    AssertEq(s.enemies.Get(0).hp, 5);
+    AssertEq(s.charm.points.Len(), 8);
+    while (i < 31) {
+        let hp = s.enemies.Get(0).hp;
+        s = demo.Step(s, demo.InputNone(), DT);
+        if (s.enemies.Get(0).hp < hp) { AssertEq(s.enemies.Get(0).flash, 6); }
+        i += 1;
+    }
+    AssertEq(s.enemies.Get(0).hp, 4);
+    s = demo.Step(s, demo.InputNew(true, false, false, false), DT);
+    Assert(s.charm.dy < 0.0);
+    while (i < 49) {
+        s = demo.Step(s, demo.InputNone(), DT);
+        i += 1;
+    }
+    AssertEq(s.charm.points.Len(), 0);
+    AssertEq(s.enemies.Get(0).hp, 4);
+}
+
+@test
+fn bloom_follows_then_releases_once() {
+    var s = demo.ChooseUpgrade(draft(), 9);
+    add(s, 85.0, 6);
+    add(s, 101.0, 6);
+    add(s, 42.0, 6);
+    var i: int32 = 0;
+    let hits: List<float64> = List.New();
+    while (i < 17) {
+        s = demo.StepWithHits(s, demo.InputNew(false, false, false, true), DT, hits);
+        AssertEq(hits.Len(), 0);
+        AssertEq(s.charm.x, s.x);
+        i += 1;
+    }
+    AssertEq(s.charm.points.Len(), 24);
+    let a = demo.StepWithHits(s, demo.InputNone(), DT, hits);
+    AssertEq(hits.Len(), 6);
+    AssertEq(hits.Get(2), 2.0);
+    AssertEq(a.enemies.Get(0).hp, 4);
+    AssertEq(a.enemies.Get(1).hp, 4);
+    AssertEq(a.enemies.Get(2).hp, 6);
+    Assert(a.enemies.Get(0).flash == 6 && a.enemies.Get(1).flash == 6 && a.enemies.Get(2).flash == 0);
+    let b = demo.StepWithHits(a, demo.InputNew(false, false, false, true), DT, hits);
+    AssertEq(hits.Len(), 0);
+    AssertEq(b.charm.x, a.x);
+    Assert(b.x > a.x);
+}

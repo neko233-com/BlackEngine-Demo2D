@@ -1,0 +1,221 @@
+import "../src/main.wang" as demo;
+@version("1")
+
+let DT: float64 = 1.0 / 60.0;
+
+fn first_menu() -> demo.GameState {
+    let s = demo.NewState();
+    // Isolate the selected power while keeping the real chase and cooldowns.
+    s.spawn_cd = 1000;
+    s.fire_cd = 1000;
+    s.hurt_cd = 1000;
+    s.orbs = 0;
+    s.xp = s.xp_next;
+    return demo.Step(s, demo.InputNone(), DT);
+}
+
+fn add(s: demo.GameState, offset: float64, uid: int64) {
+    s.enemies.Push(new demo.Enemy { x: s.x + offset, y: s.y, kind: 1,
+        hp: 40, hp_max: 40, cd: 0, flash: 0, uid: uid });
+}
+
+fn equip(menu: demo.GameState, id: int64) -> demo.GameState {
+    let s = demo.ChooseUpgrade(menu, id);
+    AssertEq(s.status, "play");
+    AssertEq(s.charm.id, id);
+    AssertEq(s.charm.ranks.Get((id - 7) as int32), 1);
+    add(s, 16.0, 101);
+    if (id == 55) { add(s, -16.0, 102); }
+    return s;
+}
+
+fn controls(id: int64, tick: int64) -> demo.InputState {
+    if (id == 47 || ((id == 48 || id == 49) && tick <= 8)) {
+        return demo.InputNew(false, false, false, true);
+    }
+    if (id == 48) { return demo.InputNew(false, true, false, false); }
+    return demo.InputNone();
+}
+
+fn same_values(a: List<float64>, b: List<float64>) {
+    AssertEq(a.Len(), b.Len());
+    var i: int32 = 0;
+    while (i < a.Len()) {
+        AssertEq(a.Get(i), b.Get(i));
+        i += 1;
+    }
+}
+
+fn feedback(prev: demo.GameState, a: demo.GameState, b: demo.GameState, hits: List<float64>) {
+    AssertEq(a.enemies.Len(), prev.enemies.Len());
+    AssertEq(a.enemies.Len(), b.enemies.Len());
+    var i: int32 = 0;
+    var event: int32 = 0;
+    while (i < a.enemies.Len()) {
+        let e = a.enemies.Get(i);
+        let other = b.enemies.Get(i);
+        Assert(e.x == other.x && e.y == other.y && e.uid == other.uid);
+        Assert(e.hp == other.hp && e.flash == other.flash);
+        let lost = prev.enemies.Get(i).hp - e.hp;
+        if (lost > 0) {
+            AssertEq(e.flash, 6);
+            Assert(event + 2 < hits.Len());
+            AssertEq(hits.Get(event), e.x);
+            AssertEq(hits.Get(event + 1), e.y);
+            AssertEq(hits.Get(event + 2), lost as float64);
+            event += 3;
+        }
+        i += 1;
+    }
+    AssertEq(event, hits.Len());
+}
+
+// Re-select from the same immutable menu and run in lockstep through impact.
+// Return the observed ID so a missing visual or impact identifies the card.
+fn replay(menu: demo.GameState, id: int64) -> int64 {
+    var a = equip(menu, id);
+    var b = equip(menu, id);
+    let hits: List<float64> = List.New();
+    let repeated: List<float64> = List.New();
+    var visible = false;
+    var impact: int64 = 0;
+    var tick: int64 = 1;
+    while (tick <= 60 && (impact == 0 || tick <= impact + 2)) {
+        let inp = controls(id, tick);
+        let prev = a;
+        a = demo.StepWithHits(prev, inp, DT, hits);
+        b = demo.StepWithHits(b, inp, DT, repeated);
+        AssertEq(a.frames, menu.frames + tick);
+        Assert(a.frames == b.frames && a.seed == b.seed && a.x == b.x && a.y == b.y);
+        Assert(a.charm.age == b.charm.age && a.charm.waitTicks == b.charm.waitTicks);
+        same_values(hits, repeated);
+        feedback(prev, a, b, hits);
+        if (id <= 9) {
+            same_values(a.charm.points, b.charm.points);
+            if (a.charm.points.Len() > 0) { visible = true; }
+        } else {
+            AssertEq(a.charm.field.id, id);
+            AssertEq(a.charm.field.age, b.charm.field.age);
+            AssertEq(a.charm.field.mode, b.charm.field.mode);
+            let dots = a.charm.field.dots;
+            Assert(dots.Len() % 4 == 0 && dots.Len() <= 384);
+            same_values(dots, b.charm.field.dots);
+            if (dots.Len() > 0) { visible = true; }
+        }
+        if (impact == 0 && hits.Len() > 0) { impact = tick; }
+        tick += 1;
+    }
+    if (!visible || impact == 0) { return 0; }
+    return a.charm.id;
+}
+
+@test
+fn every_card_is_selectable_visible_replayable_and_damaging() {
+    var menu = first_menu();
+    var id: int64 = 7;
+    while (id <= 56) {
+        if (id > 7 && (id - 7) % 3 == 0) { menu = demo.PageUpgrade(menu, 1); }
+        AssertEq(menu.choices.Get(((id - 7) % 3) as int32), id);
+        AssertEq(replay(menu, id), id);
+        AssertEq(menu.charm.id, 0);
+        AssertEq(menu.enemies.Len(), 0);
+        id += 1;
+    }
+    AssertEq(menu.choices.Get(2), 6);
+}
+
+@test
+fn paging_is_reversible_paused_and_rejects_hidden_choices() {
+    let first = first_menu();
+    AssertEq(demo.PageCount(first), 17);
+    AssertEq(demo.PageUpgrade(first, 2).choices.Get(0), 7);
+    let last = demo.PageUpgrade(first, -1);
+    AssertEq(first.choices.Get(0), 7);
+    AssertEq(last.choices.Get(0), 55);
+    AssertEq(last.choices.Get(1), 56);
+    AssertEq(last.choices.Get(2), 6);
+    let blocked = demo.ChooseUpgrade(last, 7);
+    AssertEq(blocked.status, "upgrade");
+    AssertEq(blocked.charm.id, 0);
+    AssertEq(blocked.picks.Len(), 0);
+    let back = demo.PageUpgrade(blocked, 1);
+    AssertEq(back.choices.Get(0), 7);
+    AssertEq(back.seed, first.seed);
+    AssertEq(back.frames, first.frames);
+    AssertEq(back.score, first.score);
+    let heal = demo.ChooseUpgrade(last, 6);
+    AssertEq(heal.status, "play");
+    AssertEq(heal.charm.id, 0);
+    AssertEq(demo.PageUpgrade(heal, 1).choices.Len(), 0);
+}
+
+@test
+fn switch_discards_a_live_field_without_erasing_ranks_or_mutating_paused_state() {
+    var page = first_menu();
+    var i: int64 = 0;
+    while (i < 8) { page = demo.PageUpgrade(page, 1); i += 1; }
+    let frost = equip(page, 33);
+    frost.xp = frost.xp_next;
+    let menu = demo.Step(frost, demo.InputNone(), DT);
+    AssertEq(menu.level, 3);
+    AssertEq(demo.PageCount(menu), 18);
+    AssertEq(menu.status, "upgrade");
+    AssertEq(menu.choices.Get(0), 33);
+    AssertEq(menu.charm.field.marks.Get(0), 101);
+    Assert(menu.charm.field.dots.Len() > 0);
+    let first = demo.PageUpgrade(menu, 1);
+    AssertEq(first.choices.Get(0), 7);
+    let again = demo.PageUpgrade(first, -1);
+    AssertEq(again.choices.Get(0), 33);
+    AssertEq(again.choices.Get(1), menu.choices.Get(1));
+    AssertEq(again.choices.Get(2), menu.choices.Get(2));
+    AssertEq(again.seed, menu.seed);
+    same_values(again.charm.field.dots, menu.charm.field.dots);
+    let paused = demo.Step(again, demo.InputNone(), DT);
+    AssertEq(paused.frames, menu.frames);
+    AssertEq(paused.charm.field.age, menu.charm.field.age);
+    let last = demo.PageUpgrade(paused, -1);
+    AssertEq(last.choices.Get(0), 55);
+    let switched = demo.ChooseUpgrade(last, 56);
+    AssertEq(switched.charm.id, 56);
+    AssertEq(switched.charm.ranks.Get(26), 1);
+    AssertEq(switched.charm.ranks.Get(49), 1);
+    AssertEq(switched.charm.field.dots.Len(), 0);
+    AssertEq(switched.charm.field.marks.Len(), 0);
+    AssertEq(switched.charm.field.data.Len(), 0);
+    AssertEq(switched.charm.waitTicks, 0);
+    AssertEq(menu.charm.field.marks.Get(0), 101);
+    Assert(menu.charm.field.dots.Len() > 0);
+    AssertEq(menu.charm.ranks.Get(49), 0);
+    let stronger = demo.ChooseUpgrade(menu, 33);
+    AssertEq(stronger.charm.ranks.Get(26), 2);
+}
+
+@test
+fn skipped_dead_target_does_not_shift_damage_or_duplicate_loot() {
+    let page = demo.PageUpgrade(demo.PageUpgrade(first_menu(), -1), -1);
+    let s = equip(page, 54);
+    add(s, 24.0, 102);
+    s.enemies.Get(0).hp = 1;
+    s.enemies.Get(1).hp = 2;
+    // The ordinary shot defeats the closer foe before LONE tests isolation.
+    s.bullets.Push(new demo.Bullet { x: 80.0, y: 64.0, vx: 0.0, vy: 0.0, life: 1 });
+    let hits: List<float64> = List.New();
+    let after = demo.StepWithHits(s, demo.InputNone(), DT, hits);
+    AssertEq(hits.Len(), 6);
+    AssertEq(hits.Get(2), 1.0);
+    AssertEq(hits.Get(5), 2.0);
+    AssertEq(after.kills, 2);
+    AssertEq(after.score - s.score, 20);
+    AssertEq(after.enemies.Len(), 0);
+    AssertEq(after.flashes.Len(), 2);
+    AssertEq(after.gems.Len(), 2);
+    AssertEq(after.flashes.Get(0).uid, 101);
+    AssertEq(after.flashes.Get(1).uid, 102);
+    AssertEq(after.flashes.Get(1).flash, 6);
+    AssertEq(hits.Get(3), after.flashes.Get(1).x);
+    let next = demo.StepWithHits(after, demo.InputNone(), DT, hits);
+    AssertEq(hits.Len(), 0);
+    AssertEq(next.kills, 2);
+    AssertEq(next.flashes.Get(1).flash, 5);
+}
