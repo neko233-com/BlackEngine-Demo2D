@@ -1,0 +1,318 @@
+import "spell.wang" as fx;
+@version("1")
+
+pub fn title(id: int64) -> string {
+    let names = ["FIREBALL", "ROCKET", "PRISM", "BANK", "WISP", "CINDER", "HELIX", "ASTER",
+        "FAN", "DRILL", "PINBALL", "VOLLEY", "PINCER", "WHEEL", "SLING", "PORTAL"];
+    return names.Get((id - 10) as int32);
+}
+
+pub fn hint(id: int64) -> string {
+    let hints = ["BURN", "BURST", "SPLIT", "BOUNCE", "CHASE", "DELAY", "WEAVE", "SCATTER",
+        "FOCUS", "PIERCE", "REBOUND", "REAIM", "FLANK", "ROLL", "CHARGE", "BLINK"];
+    return hints.Get((id - 10) as int32);
+}
+
+// A mark is a spent branch number for a salvo, or a struck uid for a
+// piercing shot. A cast never uses both namespaces.
+fn marked(f: fx.Field, key: int64) -> bool {
+    var i: int32 = 0;
+    while (i < f.marks.Len()) {
+        if (f.marks.Get(i) == key) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn fly(f: fx.Field, speed: float64) {
+    f.x += f.vx * speed;
+    f.y += f.vy * speed;
+    fx.dot(f, f.x, f.y, 2.0, 0);
+    fx.dot(f, f.x, f.y, 1.0, 1);
+}
+
+fn aim(f: fx.Field, x: float64, y: float64) {
+    let d = fx.dist(f.x, f.y, x, y);
+    if (d > 0.001) {
+        f.vx = (x - f.x) / d;
+        f.vy = (y - f.y) / d;
+    }
+}
+
+fn impact(f: fx.Field) {
+    if (f.mode == 0) {
+        var speed = 3.0;
+        if (f.id == 11) { speed = 2.0 + 0.18 * (f.age as float64); }
+        fly(f, speed);
+        var k: int64 = 1;
+        while (k <= 5 && k <= f.age) {
+            let tail = (k as float64) * 2.0;
+            fx.dot(f, f.x - tail * f.vx, f.y - tail * f.vy, 1.5, 2);
+            k += 1;
+        }
+        let i = fx.near(f, f.x, f.y, 5.0);
+        if (i < 0 && f.age < 26) { return; }
+        if (i < 0 && f.id == 10) { f.age = 0; return; }
+        f.mode = 1;
+        if (f.id == 10) {
+            let e = f.foes.Get(i);
+            e.dmg += f.rank;
+        } else {
+            fx.blast(f, f.x, f.y, 24.0, f.rank + 2);
+        }
+    }
+    // The impact point is stationary, even if the original target dies.
+    if (f.id == 10) {
+        fx.ring(f, f.x, f.y, 14.0, 0);
+        fx.dot(f, f.x, f.y, 3.0, 3);
+        if (f.timer > 0 && f.timer % 8 == 0) {
+            fx.blast(f, f.x, f.y, 14.0, 1);
+            fx.ring(f, f.x, f.y, 7.0, 1);
+        }
+        if (f.timer == 32) { f.age = 0; }
+    } else {
+        fx.ring(f, f.x, f.y, 4.0 + 4.0 * (f.timer as float64), 3);
+        if (f.timer == 5) { f.age = 0; }
+    }
+    f.timer += 1;
+}
+
+// Independent branches travel in the cast's local forward / side basis.
+fn branch(f: fx.Field, slot: int64, forward: float64, side: float64) {
+    if (marked(f, slot)) { return; }
+    let x = f.x + forward * f.vx - side * f.vy;
+    let y = f.y + forward * f.vy + side * f.vx;
+    fx.dot(f, x, y, 2.0, 0);
+    let i = fx.near(f, x, y, 4.0);
+    if (i >= 0) {
+        let e = f.foes.Get(i);
+        e.dmg += f.rank;
+        f.marks.Push(slot);
+        fx.dot(f, x, y, 2.5, 3);
+    }
+}
+
+fn split(f: fx.Field) {
+    if (f.mode == 0) {
+        fly(f, 3.0);
+        let i = fx.near(f, f.x, f.y, 5.0);
+        if (i < 0) { return; }
+        let e = f.foes.Get(i);
+        e.dmg += f.rank;
+        f.x = e.x;
+        f.y = e.y;
+        f.mode = 1;
+        return;
+    }
+    f.timer += 1;
+    let offset = 3.0 + 3.0 * (f.timer as float64);
+    branch(f, 0, 0.0, offset);
+    branch(f, 1, 0.0, -offset);
+    if (f.marks.Len() == 2 || f.timer == 20) { f.age = 0; }
+}
+
+fn salvo(f: fx.Field) {
+    let t = f.age as float64;
+    let range = fx.dist(f.ox, f.oy, f.tx, f.ty);
+    if (f.id == 16) {
+        // Triangular transverse motion; the strands cross every eight steps.
+        var phase = f.age % 16;
+        if (phase > 8) { phase = 16 - phase; }
+        let side = 2.0 * ((phase as float64) - 4.0);
+        branch(f, 0, t * 3.0, side);
+        branch(f, 1, t * 3.0, -side);
+    } else if (f.id == 18) {
+        var width = t * 3.0;
+        if (t > 4.0) { width = (8.0 - t) * 3.0; }
+        branch(f, 0, range * t / 8.0, width);
+        branch(f, 1, range * t / 8.0, 0.0);
+        branch(f, 2, range * t / 8.0, -width);
+        if (f.age == 8 || f.marks.Len() == 3) { f.age = 0; }
+        return;
+    } else {
+        let offset = range - t * 3.0;
+        branch(f, 0, range, offset);
+        branch(f, 1, range, -offset);
+        if (offset <= -12.0) { f.age = 0; }
+    }
+    if (f.marks.Len() == 2 || t >= 36.0) { f.age = 0; }
+}
+
+fn aster(f: fx.Field) {
+    if (f.mode == 0) {
+        fly(f, 2.0);
+        if (4.0 * (f.age as float64) < fx.dist(f.ox, f.oy, f.tx, f.ty)) { return; }
+        f.mode = 1;
+    }
+    f.timer += 1;
+    let dirs = [100, 71, 0, -71, -100, -71, 0, 71];
+    let radius = 0.03 * (f.timer as float64);
+    var k: int32 = 0;
+    while (k < 8) {
+        branch(f, k as int64, radius * (dirs.Get(k) as float64), radius * (dirs.Get((k + 6) % 8) as float64));
+        k += 1;
+    }
+    if (f.timer == 18 || f.marks.Len() == 8) { f.age = 0; }
+}
+
+fn cinder(f: fx.Field) {
+    if (f.age <= 28) { fly(f, 2.0); }
+    // Reconstruct the last three seeds from the cast, no per-tick history.
+    var born: int64 = 4;
+    while (born <= f.age && born <= 28) {
+        let delay = f.age - born;
+        if (delay <= 10) {
+            let d = 2.0 * (born as float64);
+            let x = f.ox + d * f.vx;
+            let y = f.oy + d * f.vy;
+            if (delay == 10) {
+                fx.blast(f, x, y, 6.0, f.rank);
+                fx.ring(f, x, y, 6.0, 3);
+            } else {
+                fx.dot(f, x, y, 1.0 + 0.15 * (delay as float64), 2);
+            }
+        }
+        born += 4;
+    }
+    if (f.age == 38) { f.age = 0; }
+}
+
+fn pierce(f: fx.Field) {
+    f.x += f.vx * 5.0;
+    f.y += f.vy * 5.0;
+    if (f.id == 13) {
+        var bounced = false;
+        if (f.x < 0.0 || f.x > 240.0) {
+            f.vx = -f.vx;
+            if (f.x < 0.0) { f.x = -f.x; } else { f.x = 480.0 - f.x; }
+            bounced = true;
+        }
+        if (f.y < 0.0 || f.y > 144.0) {
+            f.vy = -f.vy;
+            if (f.y < 0.0) { f.y = -f.y; } else { f.y = 288.0 - f.y; }
+            bounced = true;
+        }
+        if (bounced) {
+            f.marks.Clear();
+            fx.dot(f, f.x, f.y, 3.0, 3);
+        }
+    }
+    fx.dot(f, f.x, f.y, 2.5, 0);
+    fx.dot(f, f.x, f.y, 1.0, 1);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (fx.dist(f.x, f.y, e.x, e.y) <= 5.0 && !marked(f, e.uid)) {
+            var power = f.rank;
+            if (f.id == 19 && f.marks.Len() > 0) { power += 1; }
+            e.dmg += power;
+            f.marks.Push(e.uid);
+        }
+        i += 1;
+    }
+}
+
+fn seeker(f: fx.Field) {
+    var best = 320.0;
+    var pick: int32 = -1;
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        let d = fx.dist(f.x, f.y, e.x, e.y);
+        if (d < best && !marked(f, e.uid)) {
+            pick = i;
+            best = d;
+        }
+        i += 1;
+    }
+    if (pick < 0) { f.age = 0; return; }
+    let target = f.foes.Get(pick);
+    aim(f, target.x, target.y);
+    fx.dot(f, f.x, f.y, 1.5, 2);
+    fly(f, 3.0);
+    if (best <= 6.0) {
+        target.dmg += f.rank;
+        f.marks.Push(target.uid);
+        if (f.id == 14 || f.marks.Len() == 4) { f.age = 0; }
+    }
+}
+
+fn volley(f: fx.Field) {
+    if (f.age % 20 == 1) {
+        f.x = f.px;
+        f.y = f.py;
+        let i = fx.near(f, f.x, f.y, 80.0);
+        if (i < 0) { f.mode = 1; return; }
+        let e = f.foes.Get(i);
+        aim(f, e.x, e.y);
+        f.mode = 0;
+    }
+    if (f.mode == 0) {
+        fly(f, 4.0);
+        let hit = fx.near(f, f.x, f.y, 5.0);
+        if (hit >= 0) {
+            let e = f.foes.Get(hit);
+            e.dmg += f.rank;
+            f.mode = 1;
+        }
+    }
+}
+
+fn wheel(f: fx.Field) {
+    fly(f, 1.5);
+    // Only the moving rim is sharp. Opposite spokes share a short cooldown.
+    let dirs = [8, 6, 0, -6, -8, -6, 0, 6];
+    var k: int32 = 0;
+    while (k < 4) {
+        let n = ((f.age / 2) as int32 + 2 * k) % 8;
+        let x = f.x + (dirs.Get(n) as float64);
+        let y = f.y + (dirs.Get((n + 6) % 8) as float64);
+        fx.line(f, f.x, f.y, x, y, 2);
+        fx.dot(f, x, y, 2.0, 0);
+        if (f.timer == 0 && fx.blast(f, x, y, 5.0, f.rank) > 0) { f.timer = 6; }
+        k += 1;
+    }
+    if (f.timer > 0) { f.timer -= 1; }
+}
+
+fn sling(f: fx.Field) {
+    if (f.age <= 6) {
+        fly(f, -1.5);
+        fx.line(f, f.ox, f.oy, f.x, f.y, 2);
+    } else if (f.age <= 12) {
+        fx.ring(f, f.x, f.y, 14.0 - (f.age as float64), 1);
+    } else {
+        fly(f, 7.0);
+        if (fx.blast(f, f.x, f.y, 5.0, f.rank + 2) > 0) { f.age = 0; }
+    }
+}
+
+fn portal(f: fx.Field) {
+    if (f.age <= 4) {
+        fly(f, 2.0);
+        fx.ring(f, f.tx + 16.0 * f.vx, f.ty + 16.0 * f.vy, 5.0, 2);
+        return;
+    }
+    if (f.age == 5) {
+        f.x = f.tx + 16.0 * f.vx;
+        f.y = f.ty + 16.0 * f.vy;
+        f.vx = -f.vx;
+        f.vy = -f.vy;
+    }
+    fly(f, 4.0);
+    if (fx.blast(f, f.x, f.y, 5.0, f.rank + 1) > 0) { f.age = 0; }
+}
+
+pub fn step(f: fx.Field) {
+    if (f.id == 10 || f.id == 11) { impact(f); }
+    else if (f.id == 12) { split(f); }
+    else if (f.id == 13 || f.id == 19) { pierce(f); }
+    else if (f.id == 14 || f.id == 20) { seeker(f); }
+    else if (f.id == 15) { cinder(f); }
+    else if (f.id == 16 || f.id == 18 || f.id == 22) { salvo(f); }
+    else if (f.id == 17) { aster(f); }
+    else if (f.id == 21) { volley(f); }
+    else if (f.id == 23) { wheel(f); }
+    else if (f.id == 24) { sling(f); }
+    else if (f.id == 25) { portal(f); }
+}

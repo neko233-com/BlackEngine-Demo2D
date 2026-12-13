@@ -1,5 +1,11 @@
 # BlackEngine Demo2D
 
+For the local **50 playable powers** (including Arc, Fireball and Rocket),
+use left/right to page while paused and 1–3 to select. For native GPU export, see
+[the arcade guide](docs/arsenal.md). The pinned Hub release is unchanged.
+See [hit feedback](docs/demo-2d.md#hit-feedback) for the six-tick white
+silhouette, defeated enemy afterimages and snapshot changes.
+
 Standalone pure-Wang **Vampire-Survivors-style cel/anime roguelike** demo for
 offline / Android-APK visual acceptance. No MuMu / adb on this machine:
 **emulator run 未验证**. All evidence below is offline software-raster PNG plus
@@ -16,14 +22,17 @@ wall clock, no random source.
 ## Run
 
 ```powershell
-$w = "$env:USERPROFILE\Desktop\Code\neko233-Projects\wang\target\debug\wang.exe"
+# From this checkout under BlackEngine/demos; otherwise set $w to your Wang CLI.
+. ../../tools/wang.ps1
+$w = Get-Wang
 & $w check src\main.wang
 & $w run src\main.wang
-& $w test tests\demo_2d.test.wang -j 1
-& $w test tests\demo_2d.test.wang -j 1 --native
+& $w test tests -j 1
+& $w test tests -j 1 --native
 ```
 
-`run` / `test` produce three deterministic frames in `build/shots/`:
+`run` produces three deterministic frames in `build/shots/`. Tests also
+write `demo2d-hit.png` showing a hit and a defeat in the same tick.
 
 - `demo2d-start.png` — initial state, no enemies, score 0
 - `demo2d-mid.png` — combat: enemy crowd, bullet spread, XP gems
@@ -61,7 +70,7 @@ platform graphics FFI. An Android-host action bridge can feed `InputState` into
 `main.wang`, tests re-read files). Actual APK packaging / adb / MuMu validation
 is [blocked] not installed on this machine.
 
-## Verified here
+## Previous baseline (before hit feedback)
 
 `wang check src\main.wang` green; interpreter `wang test ... -j 1` 6/6 green;
 native `wang test ... -j 1 --native` 6/6 green. Demo run prints

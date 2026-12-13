@@ -1,0 +1,361 @@
+import "spell.wang" as fx;
+@version("1")
+
+pub fn title(id: int64) -> string {
+    let names = ["MINE", "WELL", "PUSH", "TILES", "CROSS", "BOX", "GATE", "FROST",
+        "CORD", "RIPPLE", "TIDE", "DIAL", "TRINE", "FOLD", "PRESS", "CHOIR"];
+    return names.Get((id - 26) as int32);
+}
+
+pub fn hint(id: int64) -> string {
+    let hints = ["TRIGGER", "GRAVITY", "REPEL", "SWITCH", "ROTATE", "SHRINK", "WARP", "FREEZE",
+        "TETHER", "EXPAND", "SWEEP", "CLOCK", "TRIAD", "REWIND", "FLATTEN", "CROWD"];
+    return hints.Get((id - 26) as int32);
+}
+
+fn abs(v: float64) -> float64 {
+    if (v < 0.0) { return -v; }
+    return v;
+}
+
+fn marked(f: fx.Field, uid: int64) -> int32 {
+    var i: int32 = 0;
+    while (i < f.marks.Len()) {
+        if (f.marks.Get(i) == uid) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+fn mine(f: fx.Field) {
+    fx.ring(f, f.tx, f.ty, 8.0, 2);
+    if (f.age < 9) {
+        fx.dot(f, f.tx, f.ty, 1.0 + (f.age as float64) / 4.0, 0);
+    } else {
+        fx.dot(f, f.tx, f.ty, 3.0, 1);
+        if (fx.near(f, f.tx, f.ty, 8.0) >= 0) {
+            fx.blast(f, f.tx, f.ty, 21.0, f.rank + 2);
+            fx.ring(f, f.tx, f.ty, 21.0, 3);
+            f.age = 0;
+        }
+    }
+}
+
+fn well(f: fx.Field) {
+    fx.ring(f, f.tx, f.ty, 36.0 - (f.age as float64), 0);
+    fx.dot(f, f.tx, f.ty, 3.0, 1);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (fx.dist(f.tx, f.ty, e.x, e.y) <= 36.0) {
+            e.x += (f.tx - e.x) * 0.10;
+            e.y += (f.ty - e.y) * 0.10;
+        }
+        i += 1;
+    }
+    if (f.age == 24) {
+        fx.blast(f, f.tx, f.ty, 12.0, f.rank + 1);
+        f.age = 0;
+    }
+}
+
+fn pushWave(f: fx.Field) {
+    let pulse = f.age % 12;
+    fx.ring(f, f.ox, f.oy, 4.0 * (pulse as float64), 0);
+    if (pulse != 8) { return; }
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        let d = fx.dist(f.ox, f.oy, e.x, e.y);
+        if (d <= 32.0) {
+            e.dmg += f.rank;
+            if (d > 0.01) {
+                e.x += (e.x - f.ox) * 12.0 / d;
+                e.y += (e.y - f.oy) * 12.0 / d;
+            } else { e.x += 12.0; }
+        }
+        i += 1;
+    }
+    if (f.age == 20) { f.age = 0; }
+}
+
+// Five by five checkerboard; half-open cells make boundaries unambiguous.
+fn tiles(f: fx.Field) {
+    let phase = (f.age - 1) / 12;
+    var cell: int64 = 0;
+    while (cell < 25) {
+        let x = f.tx + ((cell % 5) as float64) * 10.0 - 20.0;
+        let y = f.ty + ((cell / 5) as float64) * 10.0 - 20.0;
+        if (cell % 2 == phase) {
+            fx.dot(f, x, y, 3.0, 0);
+            if (f.age % 12 == 0) {
+                var i: int32 = 0;
+                while (i < f.foes.Len()) {
+                    let e = f.foes.Get(i);
+                    if (e.x >= x - 5.0 && e.x < x + 5.0 && e.y >= y - 5.0 && e.y < y + 5.0) {
+                        e.dmg += f.rank + 1;
+                    }
+                    i += 1;
+                }
+            }
+        }
+        cell += 1;
+    }
+    if (f.age == 24) { f.age = 0; }
+}
+
+fn cross(f: fx.Field) {
+    if (f.age <= 10) {
+        fx.line(f, f.tx - 30.0, f.ty, f.tx + 30.0, f.ty, 0);
+        fx.line(f, f.tx, f.ty - 30.0, f.tx, f.ty + 30.0, 0);
+    } else {
+        fx.line(f, f.tx - 22.0, f.ty - 22.0, f.tx + 22.0, f.ty + 22.0, 1);
+        fx.line(f, f.tx + 22.0, f.ty - 22.0, f.tx - 22.0, f.ty + 22.0, 1);
+    }
+    if (f.age % 10 != 0) { return; }
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        let x = abs(e.x - f.tx);
+        let y = abs(e.y - f.ty);
+        if (f.age == 10 && x <= 30.0 && y <= 30.0 && (x <= 4.0 || y <= 4.0)) { e.dmg += f.rank; }
+        if (f.age == 20 && x <= 22.0 && y <= 22.0 && abs(x - y) <= 6.0) { e.dmg += f.rank; }
+        i += 1;
+    }
+    if (f.age == 20) { f.age = 0; }
+}
+
+fn limit(v: float64, r: float64) -> float64 {
+    if (v < -r) { return -r; }
+    if (v > r) { return r; }
+    return v;
+}
+
+fn cage(f: fx.Field) {
+    let r = 29.0 - (f.age as float64);
+    fx.line(f, f.tx - r, f.ty - r, f.tx + r, f.ty - r, 0);
+    fx.line(f, f.tx - r, f.ty + r, f.tx + r, f.ty + r, 0);
+    fx.line(f, f.tx - r, f.ty - r, f.tx - r, f.ty + r, 0);
+    fx.line(f, f.tx + r, f.ty - r, f.tx + r, f.ty + r, 0);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (f.age == 1 && abs(e.x - f.tx) <= r && abs(e.y - f.ty) <= r) { f.marks.Push(e.uid); }
+        if (marked(f, e.uid) >= 0) {
+            e.x = f.tx + limit(e.x - f.tx, r);
+            e.y = f.ty + limit(e.y - f.ty, r);
+            if (f.age == 24) { e.dmg += f.rank + 1; }
+        }
+        i += 1;
+    }
+    if (f.age == 24) { f.age = 0; }
+}
+
+fn gate(f: fx.Field) {
+    let x = f.tx + f.vx * 30.0;
+    let y = f.ty + f.vy * 30.0;
+    fx.ring(f, f.tx, f.ty, 10.0, 0);
+    fx.ring(f, x, y, 10.0, 1);
+    if (f.age < 6) { return; }
+    var warp = false;
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (fx.dist(f.tx, f.ty, e.x, e.y) <= 10.0 && marked(f, e.uid) < 0) {
+            f.marks.Push(e.uid);
+            warp = true;
+            e.x = x;
+            e.y = y;
+            e.dmg += f.rank + 1;
+        }
+        i += 1;
+    }
+    if (warp) { fx.line(f, f.tx, f.ty, x, y, 3); }
+    if (f.age == 36) { f.age = 0; }
+}
+
+// FROST captures arrivals continuously. FOLD records only the initial cohort,
+// lets them roam, then pays out bonus damage for a long excursion.
+fn memory(f: fx.Field) {
+    let ice = f.id == 33;
+    fx.ring(f, f.tx, f.ty, 24.0, 2);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        var slot = marked(f, e.uid);
+        if (slot < 0 && (ice || f.age == 1) && fx.dist(f.tx, f.ty, e.x, e.y) <= 24.0) {
+            slot = f.marks.Len();
+            f.marks.Push(e.uid);
+            f.data.Push(e.x);
+            f.data.Push(e.y);
+        }
+        if (slot >= 0) {
+            let x = f.data.Get(slot * 2);
+            let y = f.data.Get(slot * 2 + 1);
+            fx.dot(f, x, y, 3.0, 1);
+            if (f.age == 30) {
+                e.dmg += f.rank + 1;
+                if (!ice && fx.dist(e.x, e.y, x, y) >= 6.0) { e.dmg += 2; }
+            }
+            if (ice || f.age == 30) { e.x = x; e.y = y; }
+        }
+        i += 1;
+    }
+    if (f.age == 30) { f.age = 0; }
+}
+
+// Closest point on a finite segment, including the degenerate zero-length case.
+fn onLine(x: float64, y: float64, ax: float64, ay: float64, bx: float64, by: float64) -> bool {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let d = dx * dx + dy * dy;
+    var t = 0.0;
+    if (d > 0.001) { t = ((x - ax) * dx + (y - ay) * dy) / d; }
+    if (t < 0.0) { t = 0.0; }
+    if (t > 1.0) { t = 1.0; }
+    return fx.dist(x, y, ax + dx * t, ay + dy * t) <= 4.0;
+}
+
+fn cord(f: fx.Field) {
+    fx.line(f, f.px, f.py, f.tx, f.ty, 0);
+    fx.dot(f, f.tx, f.ty, 3.0, 1);
+    if (f.age % 10 != 0) { return; }
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (onLine(e.x, e.y, f.px, f.py, f.tx, f.ty)) { e.dmg += f.rank; }
+        i += 1;
+    }
+    if (f.age == 30) { f.age = 0; }
+}
+
+fn ripple(f: fx.Field) {
+    let r = (f.age as float64) * 2.0;
+    fx.ring(f, f.ox, f.oy, r, 1);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (abs(fx.dist(f.ox, f.oy, e.x, e.y) - r) <= 3.0 && marked(f, e.uid) < 0) {
+            e.dmg += f.rank + 1;
+            f.marks.Push(e.uid);
+        }
+        i += 1;
+    }
+    if (f.age == 32) { f.age = 0; }
+}
+
+fn tide(f: fx.Field) {
+    var dir = 1.0;
+    if (f.tx < f.ox) { dir = -1.0; }
+    let x = f.tx + dir * ((f.age as float64) * 2.0 - 24.0);
+    fx.line(f, x, f.ty - 24.0, x, f.ty + 24.0, 0);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (abs(e.y - f.ty) <= 24.0 && abs(e.x - x) <= 3.0) {
+            if (marked(f, e.uid) < 0) {
+                f.marks.Push(e.uid);
+                e.dmg += f.rank + 1;
+            }
+            e.x = x + dir;
+        }
+        i += 1;
+    }
+    if (f.age == 24) { f.age = 0; }
+}
+
+fn dial(f: fx.Field) {
+    // Integer turn table: advance the hand every three ticks.
+    let turn = [36, 31, 18, 0, -18, -31, -36, -31, -18, 0, 18, 31];
+    let n = ((f.age - 1) / 3) as int32;
+    let x = f.ox + (turn.Get(n) as float64);
+    let y = f.oy + (turn.Get((n + 9) % 12) as float64);
+    fx.ring(f, f.ox, f.oy, 36.0, 2);
+    fx.line(f, f.ox, f.oy, x, y, 1);
+    if (f.age % 3 != 0) { return; }
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (onLine(e.x, e.y, f.ox, f.oy, x, y) && marked(f, e.uid) < 0) {
+            e.dmg += f.rank + 1;
+            f.marks.Push(e.uid);
+        }
+        i += 1;
+    }
+    if (f.age == 36) { f.age = 0; }
+}
+
+fn trine(f: fx.Field) {
+    var n: int64 = 0;
+    while (n < 3) {
+        var x = f.tx;
+        var y = f.ty - 12.0;
+        if (n == 1) { x += 10.0; y += 18.0; }
+        if (n == 2) { x -= 10.0; y += 18.0; }
+        let left = (n + 1) * 9 - f.age;
+        if (left == 0) {
+            fx.blast(f, x, y, 13.0, f.rank);
+            fx.ring(f, x, y, 13.0, 3);
+        }
+        if (left > 0) {
+            fx.dot(f, x, y, 2.0, 1);
+            if (left <= 9) { fx.ring(f, x, y, 13.0, 2); }
+        }
+        n += 1;
+    }
+    if (f.age == 27) { f.age = 0; }
+}
+
+fn press(f: fx.Field) {
+    let gap = 24.0 - (f.age as float64);
+    fx.line(f, f.tx - 30.0, f.ty - gap, f.tx + 30.0, f.ty - gap, 0);
+    fx.line(f, f.tx - 30.0, f.ty + gap, f.tx + 30.0, f.ty + gap, 0);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (abs(e.x - f.tx) <= 30.0 && abs(e.y - f.ty) <= gap + 1.5) {
+            e.y = f.ty + limit(e.y - f.ty, gap);
+            if (f.age == 24) { e.dmg += f.rank + 2; }
+        }
+        i += 1;
+    }
+    if (f.age == 24) { f.age = 0; }
+}
+
+fn choir(f: fx.Field) {
+    fx.ring(f, f.tx, f.ty, 26.0, 2);
+    var count: int64 = 0;
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (fx.dist(f.tx, f.ty, e.x, e.y) <= 26.0) {
+            count += 1;
+            fx.dot(f, e.x, e.y - 5.0, 2.0, 0);
+        }
+        i += 1;
+    }
+    if (count >= 3 || f.age == 30) {
+        if (count > 3) { count = 3; }
+        fx.blast(f, f.tx, f.ty, 26.0, f.rank + count);
+        fx.ring(f, f.tx, f.ty, 26.0, 3);
+        f.age = 0;
+    }
+}
+
+pub fn step(f: fx.Field) {
+    if (f.id == 26) { mine(f); }
+    if (f.id == 27) { well(f); }
+    if (f.id == 28) { pushWave(f); }
+    if (f.id == 29) { tiles(f); }
+    if (f.id == 30) { cross(f); }
+    if (f.id == 31) { cage(f); }
+    if (f.id == 32) { gate(f); }
+    if (f.id == 33 || f.id == 39) { memory(f); }
+    if (f.id == 34) { cord(f); }
+    if (f.id == 35) { ripple(f); }
+    if (f.id == 36) { tide(f); }
+    if (f.id == 37) { dial(f); }
+    if (f.id == 38) { trine(f); }
+    if (f.id == 40) { press(f); }
+    if (f.id == 41) { choir(f); }
+}

@@ -1,0 +1,378 @@
+import "spell.wang" as fx;
+@version("1")
+
+pub fn title(id: int64) -> string {
+    let names = ["PUP", "MOTH", "KITE", "SHADE", "ROOT", "DRUM", "TURN", "BRAKE",
+        "REND", "TWIN", "HEX", "BOND", "LONE", "PACK", "CLAW"];
+    return names.Get((id - 42) as int32);
+}
+
+pub fn hint(id: int64) -> string {
+    let hints = ["FETCH", "LEECH", "FIGURE", "REPLAY", "STAND", "STRIDE", "CORNER", "RUNSTOP",
+        "WOUND", "MIRROR", "PULLAWAY", "SHARE", "ISOLATE", "SURROUND", "COMBO"];
+    return hints.Get((id - 42) as int32);
+}
+
+// Marks survive list compaction but never transfer to the next slot.
+fn lookup(f: fx.Field, uid: int64) -> int32 {
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        if (f.foes.Get(i).uid == uid) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+fn pup(f: fx.Field) {
+    // After each bite the pup must catch up with its owner to rearm.
+    var tx = f.px;
+    var ty = f.py;
+    let target = fx.near(f, f.x, f.y, 70.0);
+    if (f.mode == 0 && target >= 0) {
+        tx = f.foes.Get(target).x;
+        ty = f.foes.Get(target).y;
+    }
+    let d = fx.dist(f.x, f.y, tx, ty);
+    fx.dot(f, f.x, f.y, 3.0, 2);
+    if (d > 3.0) {
+        f.x += (tx - f.x) * 3.0 / d;
+        f.y += (ty - f.y) * 3.0 / d;
+    } else if (f.mode == 0 && target >= 0) {
+        f.foes.Get(target).dmg += f.rank;
+        f.mode = 1;
+        fx.ring(f, tx, ty, 5.0, 3);
+    } else {
+        f.mode = 0;
+    }
+    fx.dot(f, f.x, f.y, 6.0, 0);
+    fx.dot(f, f.x - 2.0, f.y - 3.0, 2.0, 1);
+    fx.dot(f, f.x + 2.0, f.y - 3.0, 2.0, 1);
+}
+
+fn moth(f: fx.Field) {
+    var i: int32 = -1;
+    if (f.marks.Len() > 0) { i = lookup(f, f.marks.Get(0)); }
+    if (i < 0) {
+        i = fx.near(f, f.x, f.y, 64.0);
+        if (i < 0) { return; }
+        f.marks.Clear();
+        f.marks.Push(f.foes.Get(i).uid);
+    }
+    let e = f.foes.Get(i);
+    f.x = e.x;
+    f.y = e.y;
+    let wing = 2.0 + ((f.age % 4) as float64);
+    fx.dot(f, e.x - wing, e.y - 5.0, 4.0, 0);
+    fx.dot(f, e.x + wing, e.y - 5.0, 4.0, 0);
+    if (f.age % 15 == 0) {
+        e.dmg += f.rank;
+        fx.ring(f, e.x, e.y, 7.0, 1);
+    }
+}
+
+// A figure-eight relative to the owner. Each wing may hit a given foe once.
+fn kite(f: fx.Field) {
+    let a = [0, 6, 12, 16, 19, 16, 12, 6, 0, -6, -12, -16, -19, -16, -12, -6];
+    let b = [0, 6, 8, 6, 0, -6, -8, -6];
+    let phase = ((f.age - 1) / 2) % 16;
+    if ((f.age - 1) % 16 == 0) { f.marks.Clear(); }
+    let along = a.Get(phase as int32) as float64;
+    let side = b.Get((phase % 8) as int32) as float64;
+    fx.dot(f, f.x, f.y, 3.0, 2);
+    f.x = f.px + along * f.vx - side * f.vy;
+    f.y = f.py + along * f.vy + side * f.vx;
+    fx.dot(f, f.x, f.y, 7.0, 0);
+    fx.dot(f, f.x, f.y, 3.0, 1);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (fx.dist(f.x, f.y, e.x, e.y) <= 7.0) {
+            var m: int32 = 0;
+            while (m < f.marks.Len() && f.marks.Get(m) != e.uid) { m += 1; }
+            if (m == f.marks.Len()) {
+                e.dmg += f.rank;
+                f.marks.Push(e.uid);
+            }
+        }
+        i += 1;
+    }
+}
+
+// Each echo acts at the position occupied twelve ticks ago.
+fn shade(f: fx.Field) {
+    if (f.age % 12 == 1) {
+        f.data.Push(f.px);
+        f.data.Push(f.py);
+        if (f.data.Len() >= 4) {
+            f.x = f.data.Get(0);
+            f.y = f.data.Get(1);
+            f.data.Remove(0 as int32);
+            f.data.Remove(0 as int32);
+            let i = fx.near(f, f.x, f.y, 23.0);
+            if (i >= 0) {
+                let e = f.foes.Get(i);
+                fx.line(f, f.x, f.y, e.x, e.y, 1);
+                e.dmg += f.rank;
+            }
+        }
+    }
+    fx.dot(f, f.x, f.y, 7.0, 2);
+    fx.dot(f, f.x, f.y - 4.0, 4.0, 1);
+}
+
+fn gait(f: fx.Field) {
+    let dx = f.px - f.x;
+    let dy = f.py - f.y;
+    let d = fx.dist(f.px, f.py, f.x, f.y);
+    f.x = f.px;
+    f.y = f.py;
+    if (f.id == 46) {
+        if (d > 0.001) { f.timer = 0; return; }
+        if (f.timer < 20) { f.timer += 1; }
+        fx.ring(f, f.x, f.y, 14.0 - 0.5 * (f.timer as float64), 2);
+        if (f.timer >= 20) {
+            let i = fx.near(f, f.x, f.y, 64.0);
+            if (i < 0) { return; }
+            let e = f.foes.Get(i);
+            fx.line(f, f.x, f.y, e.x, e.y, 1);
+            e.dmg += f.rank + 1;
+            f.timer = 0;
+        }
+        return;
+    }
+    if (d <= 0.001) {
+        if (f.id == 49 && f.timer >= 6) {
+            let x = f.x + f.vx * 10.0;
+            let y = f.y + f.vy * 10.0;
+            fx.ring(f, x, y, 14.0, 3);
+            fx.blast(f, x, y, 14.0, f.rank + f.timer / 12);
+        }
+        f.timer = 0;
+        return;
+    }
+    let ux = dx / d;
+    let uy = dy / d;
+    if (f.id == 47) {
+        if (f.data.Len() == 0) { f.data.Push(0.0); }
+        var stride = f.data.Get(0) + d;
+        if (stride >= 10.0) {
+            stride -= 10.0;
+            fx.blast(f, f.x, f.y, 16.0, f.rank);
+            fx.ring(f, f.x, f.y, 16.0, 3);
+        }
+        f.data.Set(0 as int32, stride);
+        fx.dot(f, f.x, f.y + 5.0, 2.0 + stride * 0.4, 0);
+    } else if (f.id == 48) {
+        fx.line(f, f.x, f.y, f.x + 16.0 * ux, f.y + 16.0 * uy, 2);
+        if (f.timer >= 3 && f.vx * ux + f.vy * uy < 0.5) {
+            // Sweep the old heading, not the new facing.
+            let x = f.x + 12.0 * f.vx;
+            let y = f.y + 12.0 * f.vy;
+            fx.blast(f, x, y, 13.0, f.rank + 1);
+            fx.ring(f, x, y, 13.0, 1);
+            f.timer = 0;
+        }
+    } else {
+        fx.dot(f, f.x - ux * 5.0, f.y - uy * 5.0, 2.0 + 0.1 * (f.timer as float64), 2);
+    }
+    f.vx = ux;
+    f.vy = uy;
+    f.timer += 1;
+}
+
+fn twin(f: fx.Field) {
+    if (f.age % 18 != 1) {
+        if (f.timer > 0) {
+            fx.line(f, f.x, f.y, f.vx, f.vy, 2);
+            fx.ring(f, f.vx, f.vy, 9.0, 2);
+            f.timer -= 1;
+        }
+        return;
+    }
+    let i = fx.near(f, f.px, f.py, 50.0);
+    if (i < 0) { return; }
+    let e = f.foes.Get(i);
+    let x = 2.0 * f.px - e.x;
+    let y = 2.0 * f.py - e.y;
+    // Keep both endpoints stationary during the short afterglow.
+    f.x = e.x;
+    f.y = e.y;
+    f.vx = x;
+    f.vy = y;
+    f.timer = 5;
+    fx.line(f, e.x, e.y, x, y, 2);
+    fx.ring(f, x, y, 9.0, 1);
+    e.dmg += f.rank;
+    var j: int32 = 0;
+    while (j < f.foes.Len()) {
+        let other = f.foes.Get(j);
+        if (i != j && fx.dist(other.x, other.y, x, y) <= 9.0) {
+            other.dmg += f.rank + 1;
+        }
+        j += 1;
+    }
+}
+
+fn bond(f: fx.Field) {
+    // The nearest two share a life link. A broken link stings the survivor.
+    if (f.age == 1) {
+        let a = fx.near(f, f.px, f.py, 64.0);
+        if (a < 0) { f.age = 0; return; }
+        let first = f.foes.Get(a);
+        f.marks.Push(first.uid);
+        var other: int32 = -1;
+        var best = 42.0;
+        var j: int32 = 0;
+        while (j < f.foes.Len()) {
+            let e = f.foes.Get(j);
+            let d = fx.dist(e.x, e.y, first.x, first.y);
+            if (a != j && d < best) { best = d; other = j; }
+            j += 1;
+        }
+        if (other >= 0) { f.marks.Push(f.foes.Get(other).uid); }
+    }
+    let a = lookup(f, f.marks.Get(0));
+    var b: int32 = -1;
+    if (f.marks.Len() == 2) { b = lookup(f, f.marks.Get(1)); }
+    if (a < 0 && b < 0) { f.age = 0; return; }
+    if (a < 0 || b < 0) {
+        var live = a;
+        if (a < 0) { live = b; }
+        let remaining = f.foes.Get(live);
+        fx.ring(f, remaining.x, remaining.y, 7.0, 3);
+        remaining.dmg += f.rank + 1;
+        f.age = 0;
+        return;
+    }
+    let left = f.foes.Get(a);
+    let right = f.foes.Get(b);
+    fx.line(f, left.x, left.y, right.x, right.y, 0);
+    if (f.age % 15 == 0) {
+        left.dmg += f.rank;
+        right.dmg += f.rank;
+    }
+}
+
+fn marked(f: fx.Field) {
+    if (f.age == 1) {
+        let i = fx.near(f, f.px, f.py, 64.0);
+        if (i < 0) { f.age = 0; return; }
+        let target = f.foes.Get(i);
+        f.marks.Push(target.uid);
+        f.mode = target.hp;
+    }
+    let i = lookup(f, f.marks.Get(0));
+    if (i < 0) { f.age = 0; return; }
+    let e = f.foes.Get(i);
+    fx.dot(f, e.x, e.y - 6.0, 4.0, 1);
+    if (f.id == 50) {
+        // Other damage opens the seal before the deadline.
+        if (e.hp < f.mode || f.age == 30) {
+            e.dmg += f.rank;
+            if (e.hp < f.mode) { e.dmg += 2; }
+            fx.ring(f, e.x, e.y, 6.0, 3);
+            f.age = 0;
+        }
+    } else if (f.id == 52) {
+        fx.line(f, e.x, e.y, f.px, f.py, 2);
+        let stretched = fx.dist(e.x, e.y, f.px, f.py) >= fx.dist(f.tx, f.ty, f.ox, f.oy) + 8.0;
+        if (stretched || f.age == 36) {
+            var r = 9.0;
+            if (stretched) { r = 22.0; }
+            fx.blast(f, e.x, e.y, r, f.rank + 1);
+            fx.ring(f, e.x, e.y, r, 3);
+            f.age = 0;
+        }
+    } else {
+        if (fx.dist(e.x, e.y, f.px, f.py) > 22.0) {
+            f.timer = 0;
+            return;
+        }
+        f.timer += 1;
+        if (f.timer % 6 == 0) {
+            fx.line(f, f.px, f.py, e.x, e.y, 1);
+            e.dmg += f.rank;
+            if (f.timer == 18) {
+                e.dmg += 2;
+                fx.ring(f, e.x, e.y, 8.0, 3);
+                f.age = 0;
+            }
+        }
+    }
+}
+
+fn lone(f: fx.Field) {
+    if (f.age % 12 != 1) {
+        if (f.timer > 0) {
+            fx.ring(f, f.x, f.y, 3.0 * (f.timer as float64), 2);
+            f.timer -= 1;
+        }
+        return;
+    }
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (fx.dist(e.x, e.y, f.px, f.py) <= 60.0) {
+            var isolated = true;
+            var j: int32 = 0;
+            while (isolated && j < f.foes.Len()) {
+                let other = f.foes.Get(j);
+                if (i != j && fx.dist(e.x, e.y, other.x, other.y) < 18.0) { isolated = false; }
+                j += 1;
+            }
+            if (isolated) {
+                e.dmg += f.rank + 1;
+                f.x = e.x;
+                f.y = e.y;
+                f.timer = 6;
+                fx.line(f, f.px, f.py, e.x, e.y, 3);
+                return;
+            }
+        }
+        i += 1;
+    }
+}
+
+// Break a pincer: only a pair separated by at least a quarter turn qualifies.
+fn pack(f: fx.Field) {
+    fx.ring(f, f.px, f.py, 24.0, 2);
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let a = f.foes.Get(i);
+        let ax = a.x - f.px;
+        let ay = a.y - f.py;
+        let a2 = ax * ax + ay * ay;
+        if (a2 > 0.0 && a2 <= 576.0) {
+            var j: int32 = i + 1;
+            while (j < f.foes.Len()) {
+                let b = f.foes.Get(j);
+                let bx = b.x - f.px;
+                let by = b.y - f.py;
+                let b2 = bx * bx + by * by;
+                if (ax * bx + ay * by <= 0.0 && b2 > 0.0 && b2 <= 576.0) {
+                    a.dmg += f.rank + 2;
+                    b.dmg += f.rank + 2;
+                    fx.line(f, a.x, a.y, f.px, f.py, 1);
+                    fx.line(f, b.x, b.y, f.px, f.py, 1);
+                    f.age = 0;
+                    return;
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
+pub fn step(f: fx.Field) {
+    if (f.id == 42) { pup(f); }
+    else if (f.id == 43) { moth(f); }
+    else if (f.id == 44) { kite(f); }
+    else if (f.id == 45) { shade(f); }
+    else if (f.id >= 46 && f.id <= 49) { gait(f); }
+    else if (f.id == 51) { twin(f); }
+    else if (f.id == 53) { bond(f); }
+    else if (f.id == 54) { lone(f); }
+    else if (f.id == 55) { pack(f); }
+    else if (f.id == 50 || f.id == 52 || f.id == 56) { marked(f); }
+}

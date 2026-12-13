@@ -53,6 +53,8 @@ pub class AnimeEnemy {
     x: float64;
     y: float64;
     kind: int64;
+    flash: int64;
+    defeated: bool;
 }
 
 pub class AnimeBullet {
@@ -521,6 +523,36 @@ fn shade_qchar(f: AnimeFrame, mask: List<int64>, w: int64, h: int64,
     }
 }
 
+// Same radius-four head and 6x3 body as the live enemy mask. Composite
+// over the shaded character on a hit, or over the scene on a defeat.
+fn flash_enemy(f: AnimeFrame, mask: List<int64>, cx: int64, cy: int64, ticks: int64) {
+    var weight = ticks;
+    if (weight > 5) { weight = 5; }
+    var dy: int64 = -5;
+    while (dy <= 4) {
+        var dx: int64 = -4;
+        while (dx <= 4) {
+            let x = cx + dx;
+            let y = cy + dy;
+            let head = dx * dx + (dy + 1) * (dy + 1) <= 16;
+            let body = dy >= 2 && dx >= -3 && dx <= 2;
+            if ((head || body) && x >= 0 && x < f.w && y >= 0 && y < f.h) {
+                let idx = y * f.w + x;
+                if (mask.Get(idx as int32) != MASK_PLAYER) {
+                    var ch: int64 = 0;
+                    while (ch < 3) {
+                        let pos = (idx * 3 + ch) as int32;
+                        f.rgb.Set(pos, mix_chan(f.rgb.Get(pos), 255, weight, 5));
+                        ch += 1;
+                    }
+                }
+            }
+            dx += 1;
+        }
+        dy += 1;
+    }
+}
+
 fn shade_small(f: AnimeFrame, mask: List<int64>, w: int64, h: int64,
                x0: int64, y0: int64, ww: int64, hh: int64,
                kind: int64, p: AnimePalette, tone: AnimeToneTracker) {
@@ -711,6 +743,7 @@ pub fn AnimeRenderScene(s: AnimeScene, p: AnimePalette) -> AnimeFrame {
     i = 0;
     while i < s.enemies.Len() {
         let e = s.enemies.Get(i as int32);
+        if (e.defeated) { i += 1; continue; }
         let ex = (e.x as int64) - s.cam_x - 3;
         let ey = (e.y as int64) - s.cam_y - 3;
         mask_disc(mask, s.w, s.h, ex + 3, ey + 2, 4, MASK_ENEMY);
@@ -747,6 +780,7 @@ pub fn AnimeRenderScene(s: AnimeScene, p: AnimePalette) -> AnimeFrame {
     i = 0;
     while i < s.enemies.Len() {
         let e = s.enemies.Get(i as int32);
+        if (e.defeated) { i += 1; continue; }
         var shift: int64 = 0;
         if e.kind == 1 { shift = -1; }
         if e.kind == 2 { shift = 1; }
@@ -754,6 +788,14 @@ pub fn AnimeRenderScene(s: AnimeScene, p: AnimePalette) -> AnimeFrame {
             (e.x as int64) - s.cam_x, (e.y as int64) - s.cam_y,
             4, MASK_ENEMY, p, shift, tone);
         draw_face(f, (e.x as int64) - s.cam_x, (e.y as int64) - s.cam_y, 4, p, false);
+        i += 1;
+    }
+    i = 0;
+    while (i < s.enemies.Len()) {
+        let e = s.enemies.Get(i as int32);
+        if (e.flash > 0) {
+            flash_enemy(f, mask, (e.x as int64) - s.cam_x, (e.y as int64) - s.cam_y, e.flash);
+        }
         i += 1;
     }
     shade_qchar(f, mask, s.w, s.h, pcx + 3, pcy + 3, 5, MASK_PLAYER, p, 0, tone);
@@ -871,11 +913,12 @@ fn u32_bytes(v: int64, out: List<int64>) {
     out.Push(x % 256);
 }
 
-fn chunk(kind: List<int64>, data: List<int64>, out: List<int64>, t: List<int64>, ctab: List<int64>) {
+fn chunk(kind: string, data: List<int64>, out: List<int64>, t: List<int64>, ctab: List<int64>) {
     u32_bytes(data.Len(), out);
     var body: List<int64> = List.New();
-    var k: int64 = 0;
-    while k < 4 { body.Push(kind.Get(k as int32)); k += 1; }
+    let tag = kind.AsBytes();
+    var k: int32 = 0;
+    while (k < 4) { body.Push(tag[k] as int64); k += 1; }
     var i: int64 = 0;
     while i < data.Len() { body.Push(data.Get(i as int32)); i += 1; }
     var j: int64 = 0;
@@ -907,18 +950,6 @@ fn zlib_stored(raw: List<int64>) -> List<int64> {
     return out;
 }
 
-fn tag(name: string) -> List<int64> {
-    var out: List<int64> = List.New();
-    var i: int64 = 0;
-    while i < name.Len() {
-        let ch = name.Substr(i as int32, 1);
-        let alpha = "abcdefghijklmnopqrstuvwxyz";
-        out.Push(alpha.IndexOf(ch) + 97);
-        i += 1;
-    }
-    return out;
-}
-
 pub fn AnimePngEncode(f: AnimeFrame) -> List<int64> {
     let t = build_xor_table();
     let ctab = build_crc_table(t);
@@ -929,9 +960,10 @@ pub fn AnimePngEncode(f: AnimeFrame) -> List<int64> {
         var x: int64 = 0;
         while x < f.w {
             let base = (y * f.w + x) * 3;
-            raw.Push(chan_r(f.rgb.Get(base as int32)) % 256);
-            raw.Push(chan_g(f.rgb.Get((base + 1) as int32)) % 256);
-            raw.Push(chan_b(f.rgb.Get((base + 2) as int32)) % 256);
+            // Plot already expanded the packed color into three channel bytes.
+            raw.Push(f.rgb.Get(base as int32));
+            raw.Push(f.rgb.Get((base + 1) as int32));
+            raw.Push(f.rgb.Get((base + 2) as int32));
             x += 1;
         }
         y += 1;
@@ -949,9 +981,9 @@ pub fn AnimePngEncode(f: AnimeFrame) -> List<int64> {
     var out: List<int64> = List.New();
     var i: int64 = 0;
     while i < 8 { out.Push(sig.Get(i as int32)); i += 1; }
-    chunk(tag("ihdr"), ihdr, out, t, ctab);
-    chunk(tag("idat"), zlib_stored(raw), out, t, ctab);
+    chunk("IHDR", ihdr, out, t, ctab);
+    chunk("IDAT", zlib_stored(raw), out, t, ctab);
     var empty: List<int64> = List.New();
-    chunk(tag("iend"), empty, out, t, ctab);
+    chunk("IEND", empty, out, t, ctab);
     return out;
 }

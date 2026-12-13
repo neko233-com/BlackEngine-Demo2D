@@ -1,0 +1,156 @@
+// One fixed-tick cast. Foes are a scratch buffer, never a second source of HP.
+@version("1")
+
+pub class Foe {
+    uid: int64;
+    x: float64;
+    y: float64;
+    hp: int64;
+    dmg: int64;
+}
+
+pub class Field {
+    id: int64;
+    rank: int64;
+    age: int64;
+    px: float64;
+    py: float64;
+    ox: float64;
+    oy: float64;
+    tx: float64;
+    ty: float64;
+    x: float64;
+    y: float64;
+    vx: float64;
+    vy: float64;
+    mode: int64;
+    timer: int64;
+    data: List<float64>;
+    marks: List<int64>;
+    foes: List<Foe>;
+    dots: List<float64>;
+}
+
+pub fn foe(uid: int64, x: float64, y: float64, hp: int64) -> Foe {
+    return new Foe { uid: uid, x: x, y: y, hp: hp, dmg: 0 };
+}
+
+fn square(x: float64, y: float64) -> float64 {
+    return x * x + y * y;
+}
+
+pub fn dist(x: float64, y: float64, tx: float64, ty: float64) -> float64 {
+    let dx = x - tx;
+    let dy = y - ty;
+    let d = square(dx, dy);
+    if (d == 0.0) { return 0.0; }
+    // L1 is at most sqrt(2) times L2. Fixed iterations across Wang backends.
+    var r = dx;
+    if (dx < 0.0) { r = -dx; }
+    if (dy < 0.0) { r -= dy; } else { r += dy; }
+    var i: int32 = 0;
+    while (i < 5) {
+        r = (r + d / r) * 0.5;
+        i += 1;
+    }
+    return r;
+}
+
+pub fn begin(id: int64, rank: int64, px: float64, py: float64, tx: float64, ty: float64) -> Field {
+    var vx = 1.0;
+    var vy = 0.0;
+    let d = dist(px, py, tx, ty);
+    if (d > 0.0) {
+        vx = (tx - px) / d;
+        vy = (ty - py) / d;
+    }
+    let data: List<float64> = List.New();
+    let dots: List<float64> = List.New();
+    let marks: List<int64> = List.New();
+    let foes: List<Foe> = List.New();
+    return new Field { id: id, rank: rank, age: 1, px: px, py: py, ox: px, oy: py,
+        tx: tx, ty: ty, x: px, y: py, vx: vx, vy: vy, mode: 0, timer: 0,
+        data: data, marks: marks, foes: foes, dots: dots };
+}
+
+pub fn snapshot(f: Field, advance: bool) -> Field {
+    let b = begin(f.id, f.rank, f.ox, f.oy, f.tx, f.ty);
+    b.age = f.age;
+    b.px = f.px;
+    b.py = f.py;
+    b.x = f.x;
+    b.y = f.y;
+    b.vx = f.vx;
+    b.vy = f.vy;
+    b.mode = f.mode;
+    b.timer = f.timer;
+    var i: int32 = 0;
+    while (i < f.data.Len()) { b.data.Push(f.data.Get(i)); i += 1; }
+    i = 0;
+    while (i < f.marks.Len()) { b.marks.Push(f.marks.Get(i)); i += 1; }
+    if (!advance) {
+        i = 0;
+        while (i < f.dots.Len()) { b.dots.Push(f.dots.Get(i)); i += 1; }
+    }
+    return b;
+}
+
+pub fn near(f: Field, x: float64, y: float64, radius: float64) -> int32 {
+    var best = radius * radius;
+    var pick: int32 = -1;
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        let d = square(e.x - x, e.y - y);
+        if (e.hp > e.dmg && d <= best && (pick < 0 || d < best)) {
+            pick = i;
+            best = d;
+        }
+        i += 1;
+    }
+    return pick;
+}
+
+pub fn blast(f: Field, x: float64, y: float64, radius: float64, power: int64) -> int64 {
+    var n: int64 = 0;
+    var i: int32 = 0;
+    while (i < f.foes.Len()) {
+        let e = f.foes.Get(i);
+        if (e.hp > e.dmg && square(e.x - x, e.y - y) <= radius * radius) {
+            e.dmg += power;
+            n += 1;
+        }
+        i += 1;
+    }
+    return n;
+}
+
+// x, y, world diameter, style. These are regenerated each tick, never collisions.
+pub fn dot(f: Field, x: float64, y: float64, size: float64, kind: int64) {
+    if (f.dots.Len() >= 384 || size <= 0.0) { return; }
+    f.dots.Push(x);
+    f.dots.Push(y);
+    f.dots.Push(size);
+    f.dots.Push(kind as float64);
+}
+
+pub fn ring(f: Field, x: float64, y: float64, radius: float64, kind: int64) {
+    let circle = [100, 87, 50, 0, -50, -87, -100, -87, -50, 0, 50, 87];
+    var i: int32 = 0;
+    while (i < 12) {
+        dot(f, x + (circle.Get(i) as float64) * radius / 100.0,
+            y + (circle.Get((i + 9) % 12) as float64) * radius / 100.0, 2.4, kind);
+        i += 1;
+    }
+}
+
+pub fn line(f: Field, x: float64, y: float64, tx: float64, ty: float64, kind: int64) {
+    var n = 1 + ((dist(x, y, tx, ty) / 2.5) as int64);
+    if (n > 22) { n = 22; }
+    var i: int64 = 0;
+    while (i <= n) {
+        let t = (i as float64) / (n as float64);
+        dot(f, x + (tx - x) * t, y + (ty - y) * t, 2.3, kind);
+        i += 1;
+    }
+}

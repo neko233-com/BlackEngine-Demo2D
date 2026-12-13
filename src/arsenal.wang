@@ -1,0 +1,165 @@
+// The charm follows simulation time, not frame presentation.
+import "spell.wang" as fx;
+import "embers.wang" as embers;
+import "runes.wang" as runes;
+import "spirits.wang" as spirits;
+@version("1")
+
+pub fn title(id: int64) -> string {
+    if (id == 7) { return "ARC"; }
+    if (id == 8) { return "ECHO"; }
+    if (id == 9) { return "BLOOM"; }
+    if (id < 7 || id > 56) { return ""; }
+    if (id <= 25) { return embers.title(id); }
+    if (id <= 41) { return runes.title(id); }
+    return spirits.title(id);
+}
+
+pub fn hint(id: int64) -> string {
+    if (id == 7) { return "CHAIN"; }
+    if (id == 8) { return "RETURN"; }
+    if (id == 9) { return "PULSE"; }
+    if (id < 7 || id > 56) { return ""; }
+    if (id <= 25) { return embers.hint(id); }
+    if (id <= 41) { return runes.hint(id); }
+    return spirits.hint(id);
+}
+
+pub fn advance(f: fx.Field) {
+    if (f.id <= 25) { embers.step(f); }
+    else if (f.id <= 41) { runes.step(f); }
+    else { spirits.step(f); }
+}
+
+pub class Charm {
+    id: int64;
+    field: fx.Field;
+    page: int64;
+    supportA: int64;
+    supportB: int64;
+    ranks: List<int64>;
+    waitTicks: int64;
+    age: int64;
+    x: float64;
+    y: float64;
+    dx: float64;
+    dy: float64;
+    struck: bool;
+    points: List<float64>;
+}
+
+pub fn empty() -> Charm {
+    let ranks: List<int64> = List.New();
+    while (ranks.Len() < 50) { ranks.Push(0); }
+    let points: List<float64> = List.New();
+    return new Charm { id: 0, field: fx.begin(0, 0, 0.0, 0.0, 0.0, 0.0),
+        page: 0, supportA: 0, supportB: 0, ranks: ranks, waitTicks: 0, age: 0, x: 0.0, y: 0.0,
+        dx: 0.0, dy: 0.0, struck: false, points: points };
+}
+
+pub fn snapshot(a: Charm, advanceTick: bool) -> Charm {
+    let ranks: List<int64> = List.New();
+    let points: List<float64> = List.New();
+    var i: int32 = 0;
+    while (i < a.ranks.Len()) { ranks.Push(a.ranks.Get(i)); i += 1; }
+    i = 0;
+    while (i < a.points.Len()) { points.Push(a.points.Get(i)); i += 1; }
+    return new Charm { id: a.id, field: fx.snapshot(a.field, advanceTick),
+        page: a.page, supportA: a.supportA, supportB: a.supportB, ranks: ranks, waitTicks: a.waitTicks, age: a.age,
+        x: a.x, y: a.y, dx: a.dx, dy: a.dy, struck: a.struck, points: points };
+}
+
+pub fn equip(a: Charm, id: int64) {
+    if (id < 7 || id > 56) { return; }
+    a.id = id;
+    a.field = fx.begin(id, 0, 0.0, 0.0, 0.0, 0.0);
+    a.field.age = 0;
+    let slot = (id - 7) as int32;
+    let current = a.ranks.Get(slot);
+    if (current < 3) { a.ranks.Set(slot, current + 1); }
+    a.waitTicks = 0;
+    a.age = 0;
+    a.struck = false;
+    a.points.Clear();
+}
+
+pub fn rank(a: Charm) -> int64 {
+    if (a.id == 0) { return 0; }
+    return a.ranks.Get((a.id - 7) as int32);
+}
+
+pub fn interval(a: Charm) -> int64 {
+    if (a.id == 7) { return 60 - rank(a) * 4; }
+    if (a.id == 8) { return 84 - rank(a) * 6; }
+    if (a.id >= 10) { return 78 - rank(a) * 6; }
+    return 76 - rank(a) * 6;
+}
+
+pub fn start(a: Charm, x: float64, y: float64, vx: float64, vy: float64) {
+    a.x = x;
+    a.y = y;
+    a.dx = vx;
+    a.dy = vy;
+    a.waitTicks = interval(a);
+    a.age = 1;
+    a.struck = false;
+    a.points.Clear();
+}
+
+pub fn link(a: Charm, x: float64, y: float64) {
+    // At most five links. Retain the bent line for ten ticks.
+    let vx = x - a.x;
+    let vy = y - a.y;
+    a.points.Push(a.x + vx * 0.36 - vy * 0.07);
+    a.points.Push(a.y + vy * 0.36 + vx * 0.07);
+    a.points.Push(a.x + vx * 0.66 + vy * 0.07);
+    a.points.Push(a.y + vy * 0.66 - vx * 0.07);
+    a.x = x;
+    a.y = y;
+}
+
+pub fn echo(a: Charm, x: float64, y: float64) {
+    a.points.Clear();
+    if (a.age == 21) { a.struck = false; }
+    if (a.age > 20) {
+        let vx = x - a.x;
+        let vy = y - a.y;
+        var length = vx;
+        if (vx < 0.0) { length = -vx; }
+        if (vy < 0.0) { length -= vy; }
+        else { length += vy; }
+        if (length <= 4.0 || a.age >= 60) {
+            a.age = 0;
+            return;
+        }
+        a.dx = vx * 4.0 / length;
+        a.dy = vy * 4.0 / length;
+    }
+    a.x += a.dx;
+    a.y += a.dy;
+    var i: int32 = 0;
+    while (i < 4) {
+        a.points.Push(a.x - a.dx * (i as float64));
+        a.points.Push(a.y - a.dy * (i as float64));
+        i += 1;
+    }
+}
+
+pub fn bloom(a: Charm, x: float64, y: float64) {
+    // Follow the player during the warning. Release at tick 18, then
+    // leave the afterglow on the ground, even if the player moves away.
+    a.points.Clear();
+    if (a.age > 26) { a.age = 0; return; }
+    if (a.age <= 18) {
+        a.x = x;
+        a.y = y;
+    }
+    let circle = [100, 87, 50, 0, -50, -87, -100, -87, -50, 0, 50, 87];
+    let radius = (20.0 + 5.0 * (rank(a) as float64)) / 100.0;
+    var i: int32 = 0;
+    while (i < 12) {
+        a.points.Push(a.x + (circle.Get(i) as float64) * radius);
+        a.points.Push(a.y + (circle.Get((i + 9) % 12) as float64) * radius);
+        i += 1;
+    }
+}

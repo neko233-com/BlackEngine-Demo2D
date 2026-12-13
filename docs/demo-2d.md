@@ -19,6 +19,7 @@ explicit seed carried inside the state.
 | waves | spawn interval `70 - level*5` ticks (min 22); up to 3 per wave; cap 40 |
 | RNG | explicit LCG seed in `GameState`; no global random, no wall clock |
 | enemies | 3 kinds (normal / brute / bat), Manhattan-normalised chase, contact damage |
+| hit feedback | bullets, orbs and all [50 arcade powers](arsenal.md) refresh a six-tick white silhouette only on actual damage |
 | auto attack | nearest target, 1..5 bullet spread, cooldown `36 - speed_lvl*6` ticks |
 | weapons | orbiting orbs (integer 16-step cos/sin table), bullets, lifesteal, attack speed |
 | drops | gems magnet toward player, grant XP; every 7th kill drops a heal/shield gem |
@@ -26,6 +27,25 @@ explicit seed carried inside the state.
 | upgrade | `ChooseUpgrade(state, id)` — explicit id + `if` chain (orbs / shots / lifesteal / speed / vitality / heal) |
 | death / restart | hp <= 0 -> status `dead`; `Restart(seed)` rebuilds a fresh deterministic run |
 | score | +10 per kill, +2 per gem, +50 per level; also reported: kills, level, survival time |
+
+## Hit feedback
+
+`Enemy.flash` goes from 6 down to 1 during play, then returns to zero.
+The first two ticks are white; the next four blend 80%, 60%, 40% and
+20% white over the live sprite or, on defeat, the scene at the last hit
+position. The software renderer clips this to the head and body. Defeats
+are removed from gameplay immediately. Only `GameState.flashes` keeps
+the last 96 unexpired silhouettes. They never collide, attack or award
+points. Redraw, menu selection and paused steps do not age feedback;
+restart clears it.
+
+Enemy literals now require `flash` and `uid`. Use zero for a non-flashing
+test fixture with no tracking. Wave spawns have distinct positive IDs
+within a run, retained through copying and defeat. `StepWithHits` still
+reports exactly (x, y, damage) triples. Start a fresh run after updating
+the snapshot schema. The separate software proof in
+`tests/hit_flash.test.wang` writes `build/shots/demo2d-hit.png` for the
+same tick as one surviving and one lethal hit.
 
 ## Anime / cel rendering (`src/anime.wang`)
 
@@ -74,11 +94,17 @@ explicit seed carried inside the state.
 - `demo2d-mid.png` — live combat: enemy crowd, bullets, XP gems.
 - `demo2d-end.png` — upgrade (`status = upgrade`) or death settlement.
 
+Regenerate any older evidence with lowercase PNG chunk names. The encoder
+now uses `IHDR`, `IDAT` and `IEND` and copies the framebuffer's RGB bytes
+directly. `PngHeaderOk` checks the PNG signature and the first chunk only;
+it is not a decoder. The hit regression also checks RGB values in the
+stored image payload.
+
 `hash_stable` replays the whole scripted timeline a second time with no IO and
 compares all three hashes. Tests re-read each PNG and assert signature,
 non-black pixels, 3-4 tone levels, outline pixels and palette name.
 
-## Observed result (this machine, debug compiler)
+## Historical result (before hit feedback, debug compiler)
 
 ```
 demo2d score=146 kills=9 level=2 time=14.816666666666983 status=upgrade frames=889
@@ -95,11 +121,12 @@ PNG files: 160x90 RGB8, stored DEFLATE, non-black = 43200/43200 pixels.
 From this repo root, with the absolute compiler path:
 
 ```powershell
-$w = "$env:USERPROFILE\Desktop\Code\neko233-Projects\wang\target\debug\wang.exe"
+. ../../tools/wang.ps1
+$w = Get-Wang
 & $w check src\main.wang
 & $w run src\main.wang
-& $w test tests\demo_2d.test.wang -j 1
-& $w test tests\demo_2d.test.wang -j 1 --native
+& $w test tests -j 1
+& $w test tests -j 1 --native
 ```
 
 ## Boundaries
