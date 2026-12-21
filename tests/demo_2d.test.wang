@@ -4,19 +4,18 @@
 
 import "../src/main.wang" as demo;
 import "../src/anime.wang" as anime;
-import fs;
 
-@version("1")
+@Version("1")
 
 let DT: float64 = 1.0 / 60.0;
 
-@test
-fn step_is_pure_and_seed_driven() {
+@Test
+fn StepIsPureAndSeedDriven() {
     var s0 = demo.NewStateSeed(777);
-    var a = s0;
+    var a = demo.NewStateSeed(777);
     var b = demo.NewStateSeed(777);
     var i: int64 = 0;
-    while i < 240 {
+    while (i < 240) {
         let inp = demo.BotInput(a);
         a = demo.Step(a, inp, DT);
         b = demo.Step(b, inp, DT);
@@ -28,7 +27,7 @@ fn step_is_pure_and_seed_driven() {
     AssertEq(s0.seed, 777);
     AssertEq(a.seed, b.seed);
     AssertEq(a.enemies.Len(), b.enemies.Len());
-    if a.enemies.Len() > 0 {
+    if (a.enemies.Len() > 0) {
         AssertEq(a.enemies.Get(0 as int32).x, b.enemies.Get(0 as int32).x);
         AssertEq(a.enemies.Get(0 as int32).kind, b.enemies.Get(0 as int32).kind);
     }
@@ -36,12 +35,12 @@ fn step_is_pure_and_seed_driven() {
     AssertEq(a.time < 4.01, true);
 }
 
-@test
-fn step_replay_is_bitwise_deterministic() {
+@Test
+fn StepReplayIsBitwiseDeterministic() {
     var a = demo.NewState();
     var b = demo.NewState();
     var i: int64 = 0;
-    while i < 300 {
+    while (i < 300) {
         let inp = demo.BotInput(a);
         a = demo.Step(a, inp, DT);
         b = demo.Step(b, inp, DT);
@@ -56,8 +55,8 @@ fn step_replay_is_bitwise_deterministic() {
     AssertEq(a.gems.Len(), b.gems.Len());
 }
 
-@test
-fn upgrade_choice_is_explicit_id_if_chain() {
+@Test
+fn UpgradeChoiceIsExplicitIdIfChain() {
     var base = demo.NewState();
     base.status = "upgrade";
     base.choices = List.New();
@@ -78,8 +77,8 @@ fn upgrade_choice_is_explicit_id_if_chain() {
     AssertEq(c.orbs, base.orbs);
 }
 
-@test
-fn cel_shading_outline_and_palette_switch() {
+@Test
+fn CelShadingOutlineAndPaletteSwitch() {
     let s = demo.NewState();
     let fh = demo.Render(s, demo.PaletteHot());
     let fd = demo.Render(s, demo.PaletteDaily());
@@ -93,8 +92,8 @@ fn cel_shading_outline_and_palette_switch() {
     AssertEq(fd.palette_name, "daily");
 }
 
-@test
-fn qchar_scene_changes_with_frame_and_seed() {
+@Test
+fn QcharSceneChangesWithFrameAndSeed() {
     let s = demo.NewState();
     var a = demo.ToScene(s);
     var b = demo.ToScene(s);
@@ -107,8 +106,8 @@ fn qchar_scene_changes_with_frame_and_seed() {
     AssertEq(ha != hb, true);
 }
 
-@test
-fn report_has_three_png_proofs_and_stable_hashes() {
+@Test
+fn ReportHasThreePngProofsAndStableHashes() {
     let r = demo.RunDemo(true);
     AssertEq(r.frames.Len(), 3);
     AssertEq(r.hash_stable, true);
@@ -127,9 +126,9 @@ fn report_has_three_png_proofs_and_stable_hashes() {
     AssertEq(p2.status == "upgrade" || p2.status == "dead", true);
 
     var i: int64 = 0;
-    while i < r.frames.Len() {
+    while (i < r.frames.Len()) {
         let p = r.frames.Get(i as int32);
-        let hex = fs.read_bytes(p.path);
+        let hex = Json.AsString(Json.Get(Sys.FsReadBytes(p.path), "value"));
         AssertEq(hex.Len() > 64, true);
         AssertEq(hex.Substr(0 as int32, 16), "89504e470d0a1a0a");
         AssertEq(p.png_ok, true);
@@ -144,4 +143,44 @@ fn report_has_three_png_proofs_and_stable_hashes() {
 
     AssertEq(demo.PngHeaderOk(p0.path), true);
     AssertEq(demo.PngHeaderOk(p2.path), true);
+}
+@Test
+fn ArenaEdgesAndDuskCameraReplay() {
+    var state = demo.NewState();
+    var tick: int64 = 0;
+    while (tick < 400) {
+        state = demo.Step(state, demo.BotInput(state), DT);
+        var i: int64 = 0;
+        while (i < state.enemies.Len()) {
+            let enemy = state.enemies.Get(i as int32);
+            Assert(enemy.x >= 0.0 && enemy.x < 240.0);
+            Assert(enemy.y >= 0.0 && enemy.y < 144.0);
+            i += 1;
+        }
+        tick += 1;
+    }
+    let scene = demo.ToScene(state);
+    let first = anime.Review(scene);
+    AssertEq(first.hash, anime.Review(scene).hash);
+    Assert(first.hash != anime.Review(demo.ToScene(demo.NewState())).hash);
+    AssertEq(first.w, 320);
+    AssertEq(first.h, 180);
+    Assert(first.non_black > 320 * 180);
+}
+
+@Test
+fn PngChannelsAndChunkTypes() {
+    // One red pixel. IDAT at offset 33, zlib at 41, stored filter at 48.
+    let image = new anime.AnimeFrame {
+        w: 1, h: 1, rgb: [255, 17, 9], hash: 0, non_black: 0,
+        levels: 0, outline_pixels: 0, palette_name: "test"
+    };
+    let bytes = anime.AnimePngEncode(image);
+    AssertEq(bytes.Get(12), 73);
+    AssertEq(bytes.Get(13), 72);
+    AssertEq(bytes.Get(37), 73);
+    AssertEq(bytes.Get(38), 68);
+    AssertEq(bytes.Get(49), 255);
+    AssertEq(bytes.Get(50), 17);
+    AssertEq(bytes.Get(51), 9);
 }

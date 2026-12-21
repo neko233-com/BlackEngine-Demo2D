@@ -13,21 +13,34 @@ executable with no public library surface. The demo carries its own software
 framebuffer, toon renderer, and stored-DEFLATE PNG writer. No Vulkan FFI, no
 wall clock, no random source.
 
-## Run
+## Run from the demo root
+
+The commands assume adjacent Wang and BlackEngine checkouts. The guard resolves the host compiler and sets a deadline.
 
 ```powershell
-$w = "$env:USERPROFILE\Desktop\Code\neko233-Projects\wang\target\debug\wang.exe"
-& $w check src\main.wang
-& $w run src\main.wang
-& $w test tests\demo_2d.test.wang -j 1
-& $w test tests\demo_2d.test.wang -j 1 --native
+. ../BlackEngine/scripts/guard.ps1
+$w = Get-Wang
+$test = "tests/demo_2d.test.wang"
+Invoke-BeProcess $w @('check','src/main.wang') 30
+Invoke-BeProcess $w @('test',$test,'-j','1') 170
+Invoke-BeProcess $w @('test',$test,'-j','1','--native') 150
+Invoke-BeProcess $w @('build-bin','src/main.wang','--backend','native','--no-plugins','-o','build/proof/demo') 120
+$exe = 'demo2d'
+if ($IsWindows) { $exe += '.exe' }
+Invoke-BeProcess (Join-Path $PWD "build/proof/demo/$exe") @() 90
 ```
 
-`run` / `test` produce three deterministic frames in `build/shots/`:
+## Compare one gameplay state
 
-- `demo2d-start.png` — initial state, no enemies, score 0
-- `demo2d-mid.png` — combat: enemy crowd, bullet spread, XP gems
-- `demo2d-end.png` — level-up or death settlement
+Open `build/shots/demo2d-mid.png` (160×90) and `build/shots/demo2d-dusk.png` (320×180).
+Both use the same gameplay tick. The smaller frame follows the player. The dusk
+view shows the entire arena below a moonlit forest. The lantern keeper, enemies,
+gems, shots and HUD use the same data. The compact start and end frames are
+`demo2d-start.png` and `demo2d-end.png`.
+
+The PNG writer preserves the original RGB bytes and emits uppercase chunk names.
+Enemy spawns on vertical edges now use arena height. The old width-based range
+allowed spawns beyond the bottom of the map and changed the replay.
 
 ## Gameplay contract
 
@@ -52,19 +65,9 @@ shading, outline dilation (`AnimeOutline`), Q-chibi sprites with faces, sky
 gradient + parallax, particles / speed lines, a pixel-font HUD, and two
 palettes (`HOT` / `DAY`). `AnimePngEncode` returns bytes as a pure list.
 
-## APK / wasm note
+## Verification
 
-The simulation and renderer are pure Wang over integer lists and never link
-platform graphics FFI. An Android-host action bridge can feed `InputState` into
-`Step` and blit `AnimeRenderScene`'s framebuffer. **Do not call `RunDemo` or
-`save_png` on-device** — PNG file IO is proof-layer only (`fs.write_bytes` in
-`main.wang`, tests re-read files). Actual APK packaging / adb / MuMu validation
-is [blocked] not installed on this machine.
-
-## Verified here
-
-`wang check src\main.wang` green; interpreter `wang test ... -j 1` 6/6 green;
-native `wang test ... -j 1 --native` 6/6 green. Demo run prints
-`score=146 kills=9 level=2 status=upgrade hash_stable=true`; all three PNGs pass
-signature + non-black + tone-level + outline checks. No MuMu / adb run:
-**未验证**.
+macOS VM and native tests passed 8/8 each. The native AOT executable reported
+`score=158 kills=10 level=2 status=upgrade hash_stable=true`. Tests include a
+pixel-level RGB fixture, spawn bounds, the dusk camera and compact replay.
+Windows, Linux, Android, emulator and device execution remain unverified.

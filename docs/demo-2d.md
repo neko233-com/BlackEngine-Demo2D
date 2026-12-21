@@ -38,7 +38,7 @@ explicit seed carried inside the state.
   dilation into `outline` colour, counting `outline_pixels`.
 - **Sky + parallax**: vertical sky gradient plus two camera-derived triangular
   ridges at different drift rates; far silhouettes are drawn above `HORIZON`.
-- **Particles / speed lines**: positions from `hash_int(seed + frames*k)`, so
+- **Particles / speed lines**: positions from `HashInt(seed + frames*k)`, so
   they move deterministically with the tick counter and explicit seed.
 - **Pixel font HUD**: 3x5 digits + HUD alphabet; HP / shield / XP bars,
   `LV`, `K`, `T`, `SCORE`, palette tag, and `LEVEL UP` / `GAME OVER` panels.
@@ -66,7 +66,7 @@ explicit seed carried inside the state.
 
 ## Three PNG proofs
 
-`RunDemo(verbose)` writes three frames to `build/shots/` and returns
+`RunDemo(verbose)` writes three compact frames and a review image to `build/shots/` and returns
 `VSReport`. Each `FrameProof` carries `hash`, `non_black`, tone `levels`,
 `outline`, entity counts, status and `png_ok` (PNG signature read back).
 
@@ -78,34 +78,26 @@ explicit seed carried inside the state.
 compares all three hashes. Tests re-read each PNG and assert signature,
 non-black pixels, 3-4 tone levels, outline pixels and palette name.
 
-## Observed result (this machine, debug compiler)
+## Art review and macOS results
+
+The same mid-combat snapshot also produces `demo2d-dusk.png` at 320×180,
+using a full-arena view and a bespoke pixel-art forest, lantern keeper
+and slimes. Vertical-edge spawns now use arena height. The compact frames
+measure nonzero RGB channels, with 43,200 channels per image.
 
 ```
-demo2d score=146 kills=9 level=2 time=14.816666666666983 status=upgrade frames=889
-start hash=-7507857253021007 non_black=43200 status=play  enemies=0 bullets=0 gems=0 levels=4 outline=48  palette=hot png_ok=true
-mid   hash=-6963748892294167 non_black=43200 status=play  enemies=4 bullets=1 gems=4 levels=4 outline=137 palette=hot png_ok=true
-end   hash=-1669406351414657 non_black=43200 status=upgrade enemies=5 bullets=0 gems=6 levels=4 outline=148 palette=hot png_ok=true
+score=158 kills=10 level=2 status=upgrade frames=878
+start=-7507857253021007 mid=-8700433875575902 end=-5852624857886565
 hash_stable=true
 ```
 
-PNG files: 160x90 RGB8, stored DEFLATE, non-black = 43200/43200 pixels.
-
-## Verification commands
-
-From this repo root, with the absolute compiler path:
-
-```powershell
-$w = "$env:USERPROFILE\Desktop\Code\neko233-Projects\wang\target\debug\wang.exe"
-& $w check src\main.wang
-& $w run src\main.wang
-& $w test tests\demo_2d.test.wang -j 1
-& $w test tests\demo_2d.test.wang -j 1 --native
-```
+See [host verification](../README.md) for the strict Wang VM, native test
+and AOT commands.
 
 ## Boundaries
 
 - APK / wasm: drive `Step` + `AnimeRenderScene` directly; use `AnimePngEncode`
-  only when a byte blob is needed. **Do not call `RunDemo` / `save_png`** —
+  only when a byte blob is needed. **Do not call `RunDemo` / `SavePng`** —
   those use `fs` and exist only for offline proof generation.
 - PNG saving happens in `main.wang` proof layer and tests, never in `anime.wang`.
 - No Android emulator / adb on this host: on-device and MuMu runs **未验证**.
