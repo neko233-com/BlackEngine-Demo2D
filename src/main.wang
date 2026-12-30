@@ -4,7 +4,7 @@ import "Logger.wang" as Logger;
 // fixed-clock (dt accumulated) simulation. No wall clock, no random global,
 // no graphics FFI. PNG files are written only by the proof runner / tests.
 
-import "anime.wang" as anime;
+import "Anime.wang" as Anime;
 
 @Version("1")
 
@@ -582,33 +582,33 @@ fn WallMask() -> List<int64> {
     return m;
 }
 
-pub fn ToScene(s: GameState) -> anime.AnimeScene {
-    var es: List<anime.AnimeEnemy> = List.New();
+pub fn ToScene(s: GameState) -> Anime.AnimeScene {
+    var es: List<Anime.AnimeEnemy> = List.New();
     var i: int64 = 0;
     while (i < s.enemies.Len()) {
         const e = s.enemies.Get(i as int32);
-        es.Push(new anime.AnimeEnemy { x: e.x, y: e.y, kind: e.kind });
+        es.Push(new Anime.AnimeEnemy { x: e.x, y: e.y, kind: e.kind });
         i += 1;
     }
-    var bs: List<anime.AnimeBullet> = List.New();
+    var bs: List<Anime.AnimeBullet> = List.New();
     i = 0;
     while (i < s.bullets.Len()) {
         const b = s.bullets.Get(i as int32);
-        bs.Push(new anime.AnimeBullet { x: b.x, y: b.y });
+        bs.Push(new Anime.AnimeBullet { x: b.x, y: b.y });
         i += 1;
     }
-    var gs: List<anime.AnimeGem> = List.New();
+    var gs: List<Anime.AnimeGem> = List.New();
     i = 0;
     while (i < s.gems.Len()) {
         const g = s.gems.Get(i as int32);
-        gs.Push(new anime.AnimeGem { x: g.x, y: g.y, kind: g.kind });
+        gs.Push(new Anime.AnimeGem { x: g.x, y: g.y, kind: g.kind });
         i += 1;
     }
     const cam = CameraOf(s);
     const hp_ratio = (s.hp as float64) / (s.max_hp as float64);
     const shield_ratio = (s.shield as float64) / (s.max_shield as float64);
     const xp_ratio = (s.xp as float64) / (s.xp_next as float64);
-    return new anime.AnimeScene {
+    return new Anime.AnimeScene {
         w: VIEW_W, h: VIEW_H,
         px: s.x, py: s.y, facing: s.facing,
         hp_ratio: hp_ratio, shield_ratio: shield_ratio, xp_ratio: xp_ratio,
@@ -621,11 +621,11 @@ pub fn ToScene(s: GameState) -> anime.AnimeScene {
     };
 }
 
-pub fn PaletteHot() -> anime.AnimePalette { return anime.AnimePaletteHot(); }
-pub fn PaletteDaily() -> anime.AnimePalette { return anime.AnimePaletteDaily(); }
+pub fn PaletteHot() -> Anime.AnimePalette { return Anime.AnimePaletteHot(); }
+pub fn PaletteDaily() -> Anime.AnimePalette { return Anime.AnimePaletteDaily(); }
 
-pub fn Render(s: GameState, p: anime.AnimePalette) -> anime.AnimeFrame {
-    return anime.AnimeRenderScene(ToScene(s), p);
+pub fn Render(s: GameState, p: Anime.AnimePalette) -> Anime.AnimeFrame {
+    return Anime.AnimeRenderScene(ToScene(s), p);
 }
 
 // ---------------------------------------------------------------------------
@@ -639,8 +639,8 @@ fn HexPair(v: int64) -> string {
     return digits.Substr((x / 16) as int32, 1) + digits.Substr((x % 16) as int32, 1);
 }
 
-fn SavePng(f: anime.AnimeFrame, path: string) {
-    const bytes = anime.AnimePngEncode(f);
+fn SavePng(f: Anime.AnimeFrame, path: string) {
+    const bytes = Anime.AnimePngEncode(f);
     var parts: List<string> = List.New();
     var i: int64 = 0;
     while (i < bytes.Len()) {
@@ -660,7 +660,7 @@ pub fn PngHeaderOk(path: string) -> bool {
 // Runner + deterministic proof (three frames, replay hash stability)
 // ---------------------------------------------------------------------------
 
-fn MakeProof(name: string, path: string, f: anime.AnimeFrame, s: GameState) -> FrameProof {
+fn MakeProof(name: string, path: string, f: Anime.AnimeFrame, s: GameState) -> FrameProof {
     return new FrameProof {
         name: name, path: path,
         hash: f.hash, non_black: f.non_black,
@@ -702,7 +702,7 @@ pub fn RunDemo(verbose: bool) -> VSReport {
             const mid = Render(s, pal);
             midHash = mid.hash;
             SavePng(mid, mid_path);
-            SavePng(anime.Review(ToScene(s)), "build/shots/demo2d-dusk.png");
+            SavePng(Anime.Review(ToScene(s)), "build/shots/demo2d-dusk.png");
             mid_at = f;
             proofs.Push(MakeProof("mid", mid_path, mid, s));
         }
@@ -710,7 +710,7 @@ pub fn RunDemo(verbose: bool) -> VSReport {
             const mid = Render(s, pal);
             midHash = mid.hash;
             SavePng(mid, mid_path);
-            SavePng(anime.Review(ToScene(s)), "build/shots/demo2d-dusk.png");
+            SavePng(Anime.Review(ToScene(s)), "build/shots/demo2d-dusk.png");
             mid_at = f;
             proofs.Push(MakeProof("mid", mid_path, mid, s));
         }
@@ -728,7 +728,7 @@ pub fn RunDemo(verbose: bool) -> VSReport {
         const mid = Render(s, pal);
         midHash = mid.hash;
         SavePng(mid, mid_path);
-        SavePng(anime.Review(ToScene(s)), "build/shots/demo2d-dusk.png");
+        SavePng(Anime.Review(ToScene(s)), "build/shots/demo2d-dusk.png");
         proofs.Push(MakeProof("mid", mid_path, mid, s));
     }
     if (end_at < 0) {

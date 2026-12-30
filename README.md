@@ -20,7 +20,7 @@ The commands assume adjacent Wang and BlackEngine checkouts. The guard resolves 
 ```powershell
 . ../BlackEngine/scripts/guard.ps1
 $w = Get-Wang
-$test = "tests/demo_2d.test.wang"
+$test = "tests/Demo2D.test.wang"
 Invoke-BeProcess $w @('check','src/main.wang') 30
 Invoke-BeProcess $w @('test',$test,'-j','1') 170
 Invoke-BeProcess $w @('test',$test,'-j','1','--native') 150
@@ -59,7 +59,7 @@ allowed spawns beyond the bottom of the map and changed the replay.
 
 ## Anime rendering
 
-`src/anime.wang` is a pure renderer: `(AnimeScene, AnimePalette) -> AnimeFrame`.
+`src/Anime.wang` is a pure renderer: `(AnimeScene, AnimePalette) -> AnimeFrame`.
 No `fs`, no clock, no RNG, no global mutable state. It provides 3-4 tone cel
 shading, outline dilation (`AnimeOutline`), Q-chibi sprites with faces, sky
 gradient + parallax, particles / speed lines, a pixel-font HUD, and two
